@@ -63,6 +63,20 @@ python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --p
 
 A review decision uses `accept` to record a verified result or `defer` to keep an issue open with a reason. The compact review output includes source page numbers and bounding boxes, accepted decisions, unresolved links, and corrections that could not be applied. Corrections for pages outside the selected range are skipped. The heading's original label remains available for resolving links after a rename.
 
+### Export a sample EPUB
+
+`export` uses the same PDF range and corrections as the preview. Each sample contains one chapter with a nested table of contents, responsive styles, copyable code, links, notes, tables, and any reviewed figures from that chapter. Figure PNGs are packaged as separate EPUB resources. Unresolved technical text remains visible in the chapter, and the review report is available separately through `preview --format review`.
+
+```powershell
+$poppler = "C:\Program Files\Calibre2\app\bin"
+python -m hermes export "books/Designing Data Intensive Applications.pdf" --pages 133 166 --profile benchmarks/profiles/ddia.json --poppler-bin $poppler --output output/ddia-chapter-4.epub
+python -m hermes export "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --profile benchmarks/profiles/toolkit.json --poppler-bin $poppler --output output/toolkit-chapter-3.epub
+java -jar "tmp/epubcheck/epubcheck-5.3.0/epubcheck.jar" "output/ddia-chapter-4.epub" --failonwarnings
+java -jar "tmp/epubcheck/epubcheck-5.3.0/epubcheck.jar" "output/toolkit-chapter-3.epub" --failonwarnings
+```
+
+The validation commands assume an extracted EPUBCheck 5.3.0 release under `tmp/epubcheck/` and a working Java executable. EPUBCheck verifies the publication format. Device rendering and source fidelity are checked separately. [EPUBCheck releases](https://w3c.github.io/epubcheck/releases/)
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.

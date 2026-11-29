@@ -318,7 +318,9 @@ def serialize_preview(preview):
     return {**preview, "blocks": [serialize_block(block) for block in preview["blocks"]]}
 
 
-def render_preview(preview):
+def render_blocks(blocks, *, image_sources=None):
+    epub = image_sources is not None
+
     def render_runs(runs):
         contents = []
         for run in runs:
@@ -327,6 +329,8 @@ def render_preview(preview):
                 text = f"<{style}>{text}</{style}>"
             if run.href:
                 anchor = f' id="{run.anchor}" role="doc-noteref"' if run.anchor else ""
+                if epub and run.anchor:
+                    anchor += ' epub:type="noteref"'
                 text = f'<a href="{escape(run.href, quote=True)}"{anchor}>{text}</a>'
             contents.append(text)
         return "".join(contents)
@@ -343,9 +347,10 @@ def render_preview(preview):
             caption_id = f'{block["id"]}-caption' if caption is None else caption["id"]
             caption_text = escape(asset["caption_label"]) if caption is None else render_runs(caption["runs"])
             if block["kind"] == "figure":
+                source = image_sources[block["id"]] if epub else f'data:image/png;base64,{asset["image_base64"]}'
                 return (
-                    f'<figure {attributes}><img src="data:image/png;base64,{asset["image_base64"]}"'
-                    f' alt="{escape(asset["description"], quote=True)}">'
+                    f'<figure {attributes}><img src="{escape(source, quote=True)}"'
+                    f' alt="{escape(asset["description"], quote=True)}" />'
                     f'<figcaption id="{caption_id}">{caption_text}</figcaption></figure>'
                 )
             head, *rows = asset["rows"]
@@ -364,6 +369,8 @@ def render_preview(preview):
         if tag == "li" and block["marker"].isdecimal():
             attributes += f' value="{int(block["marker"])}"'
         if tag == "details":
+            if epub:
+                return f'<aside {attributes} class="technical-review"><p>Technical material · PDF {pages}</p><pre>{text}</pre></aside>'
             return f"<details {attributes}><summary>Technical material · PDF {pages}</summary><pre>{text}</pre></details>"
         if block["kind"] == "code":
             return f"<pre {attributes}><code>{text}</code></pre>"
@@ -372,7 +379,8 @@ def render_preview(preview):
                 f'<a role="doc-backlink" href="#{anchor}" aria-label="Back to reference">↩</a>'
                 for anchor in block.get("backlinks", ())
             )
-            return f'<aside {attributes} role="doc-footnote"><p>{text} {backlinks}</p></aside>'
+            note_type = ' epub:type="footnote"' if epub else ""
+            return f'<aside {attributes} role="doc-footnote"{note_type}><p>{text} {backlinks}</p></aside>'
         if block["kind"] == "caption":
             attributes += ' class="caption"'
         return f"<{tag} {attributes}>{text}</{tag}>"
@@ -383,7 +391,7 @@ def render_preview(preview):
         return block["kind"]
 
     body = []
-    for kind, blocks in groupby(preview["blocks"], key=group):
+    for kind, blocks in groupby(blocks, key=group):
         if kind in ("ul", "ol"):
             body.extend([f"<{kind}>", *(render_block(block, "li") for block in blocks), f"</{kind}>"])
         else:
@@ -391,12 +399,16 @@ def render_preview(preview):
                 tag = f'h{block["level"]}' if kind == "heading" else "details" if kind == "review" else "p"
                 body.append(render_block(block, tag))
 
+    return "\n".join(body)
+
+
+def render_preview(preview):
     title = escape(preview["title"])
     metadata = preview.get("metadata", {})
     language = escape(metadata.get("language", "en"), quote=True)
     author = escape(metadata.get("author", ""), quote=True)
     author_tag = f'<meta name="author" content="{author}">\n' if author else ""
-    content = "\n".join(body)
+    content = render_blocks(preview["blocks"])
     return f'''<!doctype html>
 <html lang="{language}">
 <meta charset="utf-8">

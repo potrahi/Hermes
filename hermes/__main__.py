@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from xml.etree.ElementTree import ParseError
 
+from .epub import write_epub
 from .inspection import inspect_pdf
 from .preview import build_preview, render_preview, serialize_preview
 
@@ -15,13 +16,16 @@ def main():
     inspect.add_argument("pdf", type=Path, help="Source PDF path.")
     inspect.add_argument("--layout", action="store_true", help="Include page layout candidates.")
     preview = commands.add_parser("preview", help="Reconstruct prose from a PDF page range.")
-    preview.add_argument("pdf", type=Path, help="Source PDF path.")
-    preview.add_argument("--pages", nargs=2, type=int, required=True, metavar=("START", "END"))
     preview.add_argument("--format", choices=("html", "json", "review"), default="html")
-    corrections = preview.add_mutually_exclusive_group()
-    corrections.add_argument("--regions", type=Path, help="Use reviewed table grids and figure regions from a JSON file.")
-    corrections.add_argument("--profile", type=Path, help="Apply a fingerprinted book profile from a JSON file.")
-    for command in (inspect, preview):
+    export = commands.add_parser("export", help="Write a reflowable EPUB from a PDF page range.")
+    export.add_argument("--output", type=Path, required=True, help="Destination EPUB file.")
+    for command in (preview, export):
+        command.add_argument("pdf", type=Path, help="Source PDF path.")
+        command.add_argument("--pages", nargs=2, type=int, required=True, metavar=("START", "END"))
+        corrections = command.add_mutually_exclusive_group()
+        corrections.add_argument("--regions", type=Path, help="Use reviewed grids and figures from a JSON file.")
+        corrections.add_argument("--profile", type=Path, help="Apply a fingerprinted book profile from a JSON file.")
+    for command in (inspect, preview, export):
         command.add_argument(
             "--poppler-bin", type=Path, help="Directory containing Poppler's pdftohtml and pdfinfo."
         )
@@ -30,10 +34,16 @@ def main():
         if arguments.command == "inspect":
             report = inspect_pdf(arguments.pdf, arguments.poppler_bin, include_layout=arguments.layout)
         else:
+            if arguments.command == "export" and arguments.output.resolve() == arguments.pdf.resolve():
+                raise ValueError("The EPUB destination must differ from the source PDF.")
             report = build_preview(
                 arguments.pdf, *arguments.pages, poppler_bin=arguments.poppler_bin,
                 region_file=arguments.regions, profile_file=arguments.profile,
             )
+            if arguments.command == "export":
+                write_epub(report, arguments.output)
+                print(f"Saved {arguments.output}")
+                return
             if arguments.format == "html":
                 sys.stdout.buffer.write(render_preview(report).encode("utf-8"))
                 return
