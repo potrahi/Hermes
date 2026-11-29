@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 from xml.etree.ElementTree import ParseError
 
-from .epub import write_epub
+from .book import build_book
+from .epub import write_book_epub, write_epub
 from .inspection import inspect_pdf
 from .preview import build_preview, render_preview, serialize_preview
 
@@ -17,11 +18,15 @@ def main():
     inspect.add_argument("--layout", action="store_true", help="Include page layout candidates.")
     preview = commands.add_parser("preview", help="Reconstruct prose from a PDF page range.")
     preview.add_argument("--format", choices=("html", "json", "review"), default="html")
-    export = commands.add_parser("export", help="Write a reflowable EPUB from a PDF page range.")
+    preview.add_argument("--pages", nargs=2, type=int, required=True, metavar=("START", "END"))
+    export = commands.add_parser("export", help="Write a reflowable EPUB from a PDF.")
     export.add_argument("--output", type=Path, required=True, help="Destination EPUB file.")
+    export.add_argument("--review-output", type=Path, help="Write the complete book's review report as JSON.")
+    mode = export.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--pages", nargs=2, type=int, metavar=("START", "END"))
+    mode.add_argument("--full", action="store_true", help="Export the complete PDF with chapter navigation.")
     for command in (preview, export):
         command.add_argument("pdf", type=Path, help="Source PDF path.")
-        command.add_argument("--pages", nargs=2, type=int, required=True, metavar=("START", "END"))
         corrections = command.add_mutually_exclusive_group()
         corrections.add_argument("--regions", type=Path, help="Use reviewed grids and figures from a JSON file.")
         corrections.add_argument("--profile", type=Path, help="Apply a fingerprinted book profile from a JSON file.")
@@ -34,8 +39,25 @@ def main():
         if arguments.command == "inspect":
             report = inspect_pdf(arguments.pdf, arguments.poppler_bin, include_layout=arguments.layout)
         else:
-            if arguments.command == "export" and arguments.output.resolve() == arguments.pdf.resolve():
-                raise ValueError("The EPUB destination must differ from the source PDF.")
+            if arguments.command == "export":
+                if arguments.output.resolve() == arguments.pdf.resolve():
+                    raise ValueError("The EPUB destination must differ from the source PDF.")
+                if arguments.review_output and (
+                    not arguments.full or arguments.review_output.suffix.lower() != ".json"
+                    or arguments.review_output.resolve() in (arguments.pdf.resolve(), arguments.output.resolve())
+                ):
+                    raise ValueError("--review-output needs a separate .json destination for a full book.")
+                if arguments.full:
+                    book = build_book(
+                        arguments.pdf, poppler_bin=arguments.poppler_bin,
+                        region_file=arguments.regions, profile_file=arguments.profile,
+                    )
+                    write_book_epub(book, arguments.output)
+                    if arguments.review_output:
+                        arguments.review_output.parent.mkdir(parents=True, exist_ok=True)
+                        arguments.review_output.write_text(json.dumps(book["review"], indent=2), encoding="utf-8")
+                    print(f"Saved {arguments.output}")
+                    return
             report = build_preview(
                 arguments.pdf, *arguments.pages, poppler_bin=arguments.poppler_bin,
                 region_file=arguments.regions, profile_file=arguments.profile,

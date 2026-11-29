@@ -5,11 +5,19 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_STORED, ZipFile
 
-from hermes.epub import write_epub
+from hermes.book import blank_raster, book_sections, insert_page_markers
+from hermes.epub import write_book_epub, write_epub
 from hermes.prose import Run
 
 
 class EpubTests(unittest.TestCase):
+    def test_sparse_trim_marks_are_blank_but_central_ink_is_preserved(self):
+        image = bytearray(b"\xff" * 10000)
+        image[3] = 0
+        self.assertTrue(blank_raster(image, 100, 100))
+        image[5050] = 0
+        self.assertFalse(blank_raster(image, 100, 100))
+
     def test_package_preserves_navigation_code_and_embedded_images(self):
         png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVQIHWP4DwABAQEAWb2ncQAAAABJRU5ErkJggg=="
 
@@ -49,6 +57,45 @@ class EpubTests(unittest.TestCase):
                 chapter = ET.fromstring(archive.read("EPUB/chapter.xhtml"))
                 self.assertEqual(chapter.find(".//{*}pre/{*}code").text, "if x < y:\n    print(x)")
                 self.assertEqual(chapter.find(".//{*}img").get("src"), "images/figure-example.png")
+
+    def test_full_book_interleaves_page_markers_and_links_across_sections(self):
+        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVQIHWP4DwABAQEAWb2ncQAAAABJRU5ErkJggg==")
+        outline = [
+            {"page": 3, "depth": 0, "title": "Part One"},
+            {"page": 5, "depth": 1, "title": "Chapter 1. A chapter"},
+            {"page": 5, "depth": 2, "title": "A section"},
+        ]
+        sections = book_sections(outline, 5)
+        self.assertEqual([(span.first_page, span.last_page) for span in sections], [(2, 2), (3, 4), (5, 5)])
+        inventory = {
+            1: {"status": "cover"}, 2: {"status": "blank"}, 3: {"status": "reflowed_with_source_image"},
+            4: {"status": "blank"}, 5: {"status": "reflowed"},
+        }
+        book = {
+            "title": "Example", "metadata": {"language": "en"}, "source": {"sha256": "example"},
+            "inventory": inventory, "snapshots": {1: png, 3: png}, "sections": [
+                {"title": section.title, "depth": section.depth, "pages": [section.first_page, section.last_page],
+                 "blocks": insert_page_markers([], section, inventory)}
+                for section in sections
+            ],
+        }
+        book["sections"][1]["blocks"].insert(1, {
+            "id": "ref-3", "kind": "paragraph", "source_regions": [{"page": 3}], "review_flags": [],
+            "runs": [Run("See Chapter 1", href="#pdf-page-5")],
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "complete.epub"
+            write_book_epub(book, path)
+            with ZipFile(path) as archive:
+                chapter = ET.fromstring(archive.read("EPUB/section-002.xhtml"))
+                links = [node.get("href") for node in chapter.findall(".//{*}a")]
+                self.assertEqual(links, ["source-0003.xhtml", "section-003.xhtml#pdf-page-5"])
+                nav = ET.fromstring(archive.read("EPUB/nav.xhtml"))
+                page_list = nav.find('.//{*}nav[@{http://www.idpf.org/2007/ops}type="page-list"]')
+                self.assertEqual([node.text for node in page_list.findall(".//{*}a")], ["1", "2", "3", "4", "5"])
+                package = ET.fromstring(archive.read("EPUB/package.opf"))
+                self.assertEqual(package.find('.//{*}item[@properties="cover-image"]').get("href"), "images/source-0001.png")
+                self.assertEqual(package.find('.//{*}itemref[@linear="no"]').get("idref"), "source-0003")
 
 
 if __name__ == "__main__":

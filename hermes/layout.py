@@ -6,7 +6,7 @@ from statistics import median
 
 
 CHAPTER_PREFIX = re.compile(r"^(?:chapter\s+\d+\b|\d+(?=\s+[^\W\d_]))\s*[.:-]?\s*", re.I)
-CAPTION_PREFIX = re.compile(r"^(figure|table|example)\s+(\d+[.\-–]\d+)\s*[.:]", re.I)
+CAPTION_PREFIX = re.compile(r"^(figure|table|example)\s+((?:\d+|[ivxlcdm]+|[a-z])[.\-–]\d+)\s*[.:]", re.I)
 PAGE_NUMBER = re.compile(r"^(\d+)(?:\s*\|.*)?$|\|\s*(\d+)$")
 MIN_REPEATED_PAGES = 3
 EDGE_FRACTION = 0.14

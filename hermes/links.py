@@ -9,6 +9,10 @@ from .layout import normalized_heading
 PDF_DESTINATION = re.compile(r"(?:[^/\\:?#]+\.html)?#([1-9]\d*)", re.I)
 FOOTNOTE_MARKER = re.compile(r"^([ivxlcdm]{1,5}|\d{1,3})\.\s+", re.I)
 CHAPTER_LABEL = re.compile(r"^(?:chapter )?(\d+)(?=\s|$)")
+PAGE_REFERENCE = re.compile(
+    r"""(?ix)(?:page\s+\d+|chapter\s+\d+|(?:figure|example|table)\s+\w+[.\-–]\d+"""
+    r"""|[“"][^”"\n]+[”"]\s+on\s+(?:pdf\s+)?page\s+\d+)"""
+)
 
 
 def block_link_labels(block):
@@ -47,7 +51,7 @@ def external_destination(value):
     return None
 
 
-def resolve_links(blocks):
+def resolve_links(blocks, page_targets=None):
     labels = defaultdict(list)
     notes = defaultdict(list)
     for block in blocks:
@@ -87,6 +91,10 @@ def resolve_links(blocks):
                     candidates = []
                 if len(candidates) == 1 and candidates[0] != current_id:
                     block["runs"][index] = replace(run, href=f"#{candidates[0]}")
+                    summary["internal"] += 1
+                    continue
+                if page_targets and target_page in page_targets and PAGE_REFERENCE.fullmatch(run.text.strip()):
+                    block["runs"][index] = replace(run, href=f"#{page_targets[target_page]}")
                     summary["internal"] += 1
                     continue
             else:

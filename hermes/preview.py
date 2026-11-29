@@ -1,11 +1,13 @@
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from html import escape
 from itertools import groupby
+from pathlib import Path
+from xml.etree.ElementTree import Element
 
 from .inspection import inspect_document
 from .layout import normalized_heading
 from .links import FOOTNOTE_MARKER, resolve_links
-from .profiles import apply_headings, load_profile, review_report
+from .profiles import BookProfile, apply_headings, load_profile, review_report
 from .prose import (
     CODE_CUE, LIST_MARKER, MONOSPACE, REFERENCE_MARKER, STOP, WORD, Line, Run, append_line, line_spacing,
     normalize_prose, page_rows, read_code_row, row_runs, strip_marker,
@@ -13,36 +15,51 @@ from .prose import (
 from .regions import attach_captions, build_region, contains_center, read_regions
 
 
-def build_preview(source, start, end, *, poppler_bin=None, region_file=None, profile_file=None):
-    if not 1 <= start <= end:
-        raise ValueError("Page ranges must be 1-based and in ascending order.")
+@dataclass
+class PreviewSource:
+    source: Path
+    poppler_bin: Path | None
+    report: dict
+    pages: list[Element]
+    fonts: dict
+    profile: BookProfile
+    regions: dict
+    metadata: dict
+    words: set
+
+
+def prepare_source(source, poppler_bin, region_file, profile_file):
     if region_file is not None and profile_file is not None:
         raise ValueError("Use a book profile or a standalone region file.")
     report, document, fonts = inspect_document(source, poppler_bin, include_layout=True)
-    if end > report["page_count"]:
-        raise ValueError(f"The PDF has {report['page_count']} pages.")
     profile = load_profile(profile_file, report)
     regions = read_regions(region_file, report) if region_file is not None else profile.regions
     metadata = {**report["metadata"], **profile.metadata}
-    layouts = report["layout"]["pages"]
-    typical = report["layout"]["typical_body_font"]
-    size = typical["size_pt"] if typical else 11
     words = set()
     for element in document.iterfind(".//text"):
         text = normalize_prose("".join(element.itertext())).casefold().replace("‐", "-")
         words.update(WORD.findall(text))
+    return PreviewSource(source, poppler_bin, report, document.findall("page"), fonts, profile, regions, metadata, words)
 
+
+def reconstruct_preview(source, start, end, section_title=None):
+    layouts = source.report["layout"]["pages"]
+    typical = source.report["layout"]["typical_body_font"]
+    size = typical["size_pt"] if typical else 11
     initial_headings = layouts[start - 1]["heading_candidates"]
-    chapter = min(initial_headings, key=lambda entry: entry["bookmark_depth"], default=None)
+    if section_title:
+        chapter = next((entry for entry in initial_headings if entry["bookmark_title"] == section_title), None)
+    else:
+        chapter = min(initial_headings, key=lambda entry: entry["bookmark_depth"], default=None)
     chapter_depth = chapter["bookmark_depth"] if chapter else 0
-    title = chapter["bookmark_title"] if chapter else metadata.get("title", source.stem)
+    title = section_title or (chapter["bookmark_title"] if chapter else source.metadata.get("title", source.source.stem))
     blocks = []
-    for page in document.findall("page")[start - 1:end]:
+    for page in source.pages[start - 1:end]:
         number = int(page.attrib["number"])
         layout = layouts[number - 1]
-        page_regions = regions.get(number, ())
+        page_regions = source.regions.get(number, ())
         rows = page_rows(
-            page, fonts, layout, size,
+            page, source.fonts, layout, size,
             exclude_span=(lambda span: any(contains_center(region.box, span) for region in page_regions))
             if page_regions else None,
         )
@@ -50,17 +67,17 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None, pro
             rows, number, float(page.attrib["height"]), layout, typical, size, chapter_depth,
             chapter if number == start else None,
         ))
-        if number == start and chapter is None:
+        if number == start and chapter is None and not section_title:
             opening = visual_chapter_opener(lines, page, size)
             if opening:
                 lines = opening
                 title = lines[0].text
         if page_regions:
             for region in page_regions:
-                kind, asset = build_region(region, source, page, fonts, poppler_bin)
+                kind, asset = build_region(region, source.source, page, source.fonts, source.poppler_bin)
                 lines.append(Line(number, region.box, region.box[1], (), kind, asset=asset))
             lines.sort(key=lambda line: line.flow_top)
-        assemble_blocks(blocks, lines, layout, size, words)
+        assemble_blocks(blocks, lines, layout, size, source.words)
 
     for block in blocks:
         if block["kind"] == "code":
@@ -70,23 +87,34 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None, pro
                 block["kind"] = "review"
                 block["review_flags"] = ["monospace_content_needs_review"]
 
-    heading_issues = apply_headings(blocks, profile, start, end)
+    heading_issues = apply_headings(blocks, source.profile, start, end)
     chapter_heading = next((block for block in blocks if block["kind"] == "heading" and block["level"] == 1), None)
     if chapter_heading:
         title = "".join(run.text for run in chapter_heading["runs"])
+    return title, blocks, heading_issues
+
+
+def build_preview(source, start, end, *, poppler_bin=None, region_file=None, profile_file=None):
+    if not 1 <= start <= end:
+        raise ValueError("Page ranges must be 1-based and in ascending order.")
+    prepared = prepare_source(source, poppler_bin, region_file, profile_file)
+    report = prepared.report
+    if end > report["page_count"]:
+        raise ValueError(f"The PDF has {report['page_count']} pages.")
+    title, blocks, heading_issues = reconstruct_preview(prepared, start, end)
     links = resolve_links(blocks)
-    if regions:
+    if prepared.regions:
         blocks = attach_captions(blocks)
     return {
         "schema_version": 1,
         "source": report["source"],
         "page_range": [start, end],
         "title": title,
-        "metadata": metadata,
+        "metadata": prepared.metadata,
         "coordinate_origin": "top_left",
         "pages_without_text": [page for page in report["pages_without_text"] if start <= page <= end],
         "link_summary": links,
-        "review_report": review_report(blocks, profile, start, end, heading_issues),
+        "review_report": review_report(blocks, prepared.profile, start, end, heading_issues),
         "blocks": blocks,
     }
 
@@ -318,8 +346,10 @@ def serialize_preview(preview):
     return {**preview, "blocks": [serialize_block(block) for block in preview["blocks"]]}
 
 
-def render_blocks(blocks, *, image_sources=None):
+def render_blocks(blocks, *, image_sources=None, link_target=None):
     epub = image_sources is not None
+    if link_target is None:
+        link_target = lambda value: value
 
     def render_runs(runs):
         contents = []
@@ -331,11 +361,19 @@ def render_blocks(blocks, *, image_sources=None):
                 anchor = f' id="{run.anchor}" role="doc-noteref"' if run.anchor else ""
                 if epub and run.anchor:
                     anchor += ' epub:type="noteref"'
-                text = f'<a href="{escape(run.href, quote=True)}"{anchor}>{text}</a>'
+                text = f'<a href="{escape(link_target(run.href), quote=True)}"{anchor}>{text}</a>'
             contents.append(text)
         return "".join(contents)
 
     def render_block(block, tag):
+        if block["kind"] == "pagebreak":
+            number = block["source_regions"][0]["page"]
+            marker = f'<span id="{block["id"]}" epub:type="pagebreak" role="doc-pagebreak" aria-label="{number}"></span>'
+            if "original" in block:
+                return marker + f'<p class="source-page"><a href="{block["original"]}">View original PDF page {number}</a></p>'
+            if "page_image" in block:
+                return marker + f'<figure><img src="{block["page_image"]}" alt="Original PDF page {number}" /></figure>'
+            return marker
         pages = ",".join(str(region["page"]) for region in block["source_regions"])
         text = render_runs(block["runs"])
         attributes = f'id="{block["id"]}" data-pdf-pages="{pages}"'
@@ -376,7 +414,7 @@ def render_blocks(blocks, *, image_sources=None):
             return f"<pre {attributes}><code>{text}</code></pre>"
         if block["kind"] == "footnote":
             backlinks = " ".join(
-                f'<a role="doc-backlink" href="#{anchor}" aria-label="Back to reference">↩</a>'
+                f'<a role="doc-backlink" href="{escape(link_target(f"#{anchor}"), quote=True)}" aria-label="Back to reference">↩</a>'
                 for anchor in block.get("backlinks", ())
             )
             note_type = ' epub:type="footnote"' if epub else ""

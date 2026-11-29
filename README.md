@@ -77,6 +77,17 @@ java -jar "tmp/epubcheck/epubcheck-5.3.0/epubcheck.jar" "output/toolkit-chapter-
 
 The validation commands assume an extracted EPUBCheck 5.3.0 release under `tmp/epubcheck/` and a working Java executable. EPUBCheck verifies the publication format. Device rendering and source fidelity are checked separately. [EPUBCheck releases](https://w3c.github.io/epubcheck/releases/)
 
+### Export a complete EPUB
+
+Use `--full` in place of `--pages` to build a complete book. Hermes uses PDF page 1 for the cover and uses outline entries to split major sections and chapters. It links headings and captions across sections and adds an EPUB page list keyed to 1-based PDF file positions. Pages with unresolved technical material can include a link to an embedded image of the original page. The image opens as supplemental content in readers that support non-linear EPUB sections. [Apple Books Asset Guide](https://help.apple.com/itc/booksassetguide/en.lproj/static.html)
+
+```powershell
+python -m hermes export "books/Designing Data Intensive Applications.pdf" --full --profile benchmarks/profiles/ddia.json --poppler-bin $poppler --output output/ddia-full.epub --review-output output/ddia-full-review.json
+python -m hermes export "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --full --profile benchmarks/profiles/toolkit.json --poppler-bin $poppler --output output/toolkit-full.epub --review-output output/toolkit-full-review.json
+```
+
+The full-book report inventories every PDF page and records blank pages, image-only pages, and pages with supplemental source images. It also records open block issues and unresolved PDF links. The two full editions are working conversions that still have unreviewed technical content. Use EPUBCheck on the `-full.epub` outputs as well as the samples.
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.

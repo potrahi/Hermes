@@ -1,0 +1,181 @@
+import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+
+from .inspection import poppler_directory, run_poppler
+from .links import resolve_links
+from .preview import prepare_source, reconstruct_preview
+from .profiles import review_report
+from .regions import attach_captions
+
+
+@dataclass(frozen=True)
+class Section:
+    title: str
+    first_page: int
+    last_page: int
+    depth: int
+
+
+def book_sections(bookmarks, page_count):
+    starts = {}
+    for bookmark in bookmarks:
+        page, depth, title = bookmark["page"], bookmark["depth"], bookmark["title"]
+        if not page or not 2 <= page <= page_count:
+            continue
+        if depth == 0 or re.match(r"^chapter\s+\d+\b", title, re.I):
+            starts.setdefault(page, (title, depth))
+    if page_count >= 2:
+        starts.setdefault(2, ("Front matter", 0))
+    positions = sorted(starts)
+    return [
+        Section(starts[page][0], page, stop - 1, starts[page][1])
+        for page, stop in zip(positions, [*positions[1:], page_count + 1])
+    ]
+
+
+def page_anchor(number):
+    return f"pdf-page-{number}"
+
+
+def render_page(prepared, page, *, monochrome=False):
+    directory = poppler_directory(prepared.poppler_bin)
+    return run_poppler(
+        directory, "pdftoppm", "-q", "-gray" if monochrome else "-png", "-singlefile",
+        "-scale-to", "180" if monochrome else "1500", "-hide-annotations",
+        "-f", str(page), "-l", str(page), str(prepared.source.resolve()),
+    )
+
+
+def is_blank_page(prepared, page):
+    image = render_page(prepared, page, monochrome=True)
+    header, dimensions, maximum, pixels = image.split(b"\n", 3)
+    width, height = map(int, dimensions.split())
+    if header != b"P5" or maximum != b"255" or len(pixels) != width * height:
+        raise ValueError(f"Poppler did not return a grayscale raster for PDF page {page}.")
+    return blank_raster(pixels, width, height)
+
+
+def blank_raster(pixels, width, height):
+    # Sparse ink in the outer margin is often crop or registration marks.
+    ink = sum(value < 245 for value in pixels)
+    if ink == 0:
+        return True
+    if ink > len(pixels) * 0.005:
+        return False
+    margin_x, margin_y = width // 10, height // 10
+    return all(
+        min(pixels[row * width + margin_x:(row + 1) * width - margin_x]) >= 245
+        for row in range(margin_y, height - margin_y)
+    )
+
+
+def snapshot_pages(prepared, pages):
+    def snapshot(number):
+        png = render_page(prepared, number)
+        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError(f"Poppler did not render a PNG for PDF page {number}.")
+        return png
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        return dict(zip(pages, executor.map(snapshot, pages), strict=True))
+
+
+def page_inventory(prepared, blocks, sections):
+    report = prepared.report
+    inventory = {1: {"page": 1, "status": "cover", "section": "Cover"}}
+    for section in sections:
+        for page in range(section.first_page, section.last_page + 1):
+            inventory[page] = {"page": page, "status": "reflowed", "section": section.title}
+
+    fallback = {}
+    for block in blocks:
+        caption = "".join(run.text for run in block["runs"]).lower()
+        if block["kind"] == "review" or (
+            block["kind"] == "caption" and caption.startswith(("figure ", "table "))
+        ):
+            for region in block["source_regions"]:
+                fallback[region["page"]] = "unreviewed_technical_content"
+    for page in report["layout"]["pages"]:
+        if "body_geometry_shift" in page["flags"]:
+            fallback.setdefault(page["page"], "layout_shift")
+
+    for page, reason in fallback.items():
+        if page != 1:
+            inventory[page].update(status="reflowed_with_source_image", fallback_reason=reason)
+    missing = set(report["pages_without_text"])
+    represented = {region["page"] for block in blocks for region in block["source_regions"]}
+    missing.update(set(inventory) - represented)
+    missing.discard(1)
+    for page in sorted(missing):
+        status = "blank" if is_blank_page(prepared, page) else "source_image_only"
+        inventory[page].update(status=status)
+        inventory[page].pop("fallback_reason", None)
+    return inventory
+
+
+def insert_page_markers(blocks, section, inventory):
+    def marker(number):
+        block = {"kind": "pagebreak", "id": page_anchor(number), "source_regions": [{"page": number}]}
+        status = inventory[number]["status"]
+        if status == "reflowed_with_source_image":
+            block["original"] = f"source-{number:04}.xhtml"
+        if status == "source_image_only":
+            block["page_image"] = f"images/source-{number:04}.png"
+        return block
+
+    result = []
+    page = section.first_page
+    for block in blocks:
+        start = block["source_regions"][0]["page"]
+        while page <= start:
+            result.append(marker(page))
+            page += 1
+        result.append(block)
+    result.extend(marker(number) for number in range(page, section.last_page + 1))
+    return result
+
+
+def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None):
+    prepared = prepare_source(source, poppler_bin, region_file, profile_file)
+    report = prepared.report
+    total = report["page_count"]
+    sections = book_sections(report["bookmarks"], total)
+    manuscripts = []
+    heading_issues = []
+    for section in sections:
+        title, blocks, issues = reconstruct_preview(prepared, section.first_page, section.last_page, section.title)
+        manuscripts.append((section, title, blocks))
+        heading_issues.extend(issues)
+
+    blocks = [block for _, _, section_blocks in manuscripts for block in section_blocks]
+    links = resolve_links(blocks, {number: page_anchor(number) for number in range(1, total + 1)})
+    manuscripts = [(section, title, attach_captions(blocks)) for section, title, blocks in manuscripts]
+    blocks = [block for _, _, section_blocks in manuscripts for block in section_blocks]
+    inventory = page_inventory(prepared, blocks, sections)
+    pages = [
+        page for page, row in inventory.items()
+        if row["status"] in ("cover", "source_image_only", "reflowed_with_source_image")
+    ]
+    snapshots = snapshot_pages(prepared, pages)
+    title = prepared.metadata.get("title", source.stem)
+    return {
+        "title": title,
+        "metadata": prepared.metadata,
+        "source": report["source"],
+        "sections": [
+            {
+                "title": title, "depth": section.depth, "pages": [section.first_page, section.last_page],
+                "blocks": insert_page_markers(blocks, section, inventory),
+            }
+            for section, title, blocks in manuscripts
+        ],
+        "inventory": inventory,
+        "snapshots": snapshots,
+        "review": {
+            "schema_version": 1, "source": report["source"], "page_count": total,
+            "pages_without_text": report["pages_without_text"], "pages": list(inventory.values()),
+            "link_summary": links,
+            "review_report": review_report(blocks, prepared.profile, 1, total, heading_issues),
+        },
+    }
