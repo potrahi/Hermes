@@ -22,11 +22,7 @@ def inspect_document(source: Path, poppler_bin: Path | None = None, *, include_l
     with source.open("rb") as pdf:
         fingerprint = hashlib.file_digest(pdf, "sha256").hexdigest()
 
-    if poppler_bin is None:
-        pdftohtml = shutil.which("pdftohtml")
-        if pdftohtml is None:
-            raise ValueError("Poppler's pdftohtml was not found on PATH. Use --poppler-bin.")
-        poppler_bin = Path(pdftohtml).parent
+    poppler_bin = poppler_directory(poppler_bin)
 
     info = run_poppler(poppler_bin, "pdfinfo", "-enc", "UTF-8", str(source))
     fields = dict(line.split(":", 1) for line in info.decode("utf-8").splitlines() if ":" in line)
@@ -97,6 +93,15 @@ def inspect_document(source: Path, poppler_bin: Path | None = None, *, include_l
     if include_layout:
         report["layout"] = profile_layout(document, font_specs, bookmarks)
     return report, document, font_specs
+
+
+def poppler_directory(directory: Path | None) -> Path:
+    if directory is not None:
+        return directory
+    pdftohtml = shutil.which("pdftohtml")
+    if pdftohtml is None:
+        raise ValueError("Poppler's pdftohtml was not found on PATH. Use --poppler-bin.")
+    return Path(pdftohtml).parent
 
 
 def run_poppler(directory: Path, program: str, *arguments: str) -> bytes:

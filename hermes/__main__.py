@@ -18,6 +18,7 @@ def main():
     preview.add_argument("pdf", type=Path, help="Source PDF path.")
     preview.add_argument("--pages", nargs=2, type=int, required=True, metavar=("START", "END"))
     preview.add_argument("--format", choices=("html", "json"), default="html")
+    preview.add_argument("--regions", type=Path, help="Use reviewed table grids and figure regions from a JSON file.")
     for command in (inspect, preview):
         command.add_argument(
             "--poppler-bin", type=Path, help="Directory containing Poppler's pdftohtml and pdfinfo."
@@ -27,7 +28,9 @@ def main():
         if arguments.command == "inspect":
             report = inspect_pdf(arguments.pdf, arguments.poppler_bin, include_layout=arguments.layout)
         else:
-            report = build_preview(arguments.pdf, *arguments.pages, poppler_bin=arguments.poppler_bin)
+            report = build_preview(
+                arguments.pdf, *arguments.pages, poppler_bin=arguments.poppler_bin, region_file=arguments.regions
+            )
             if arguments.format == "html":
                 sys.stdout.buffer.write(render_preview(report).encode("utf-8"))
                 return

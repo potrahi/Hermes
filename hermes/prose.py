@@ -45,6 +45,7 @@ class Line:
     marker: str | None = None
     code_pitch: float | None = None
     flow_left: float | None = None
+    asset: dict | None = None
 
     @property
     def text(self):
@@ -75,7 +76,7 @@ def fragment_runs(element, styles=(), href=None):
             yield Run(child.tail, styles, source_href=href)
 
 
-def page_rows(page, fonts, layout, body_size):
+def page_rows(page, fonts, layout, body_size, exclude_span=None):
     margin_boxes = {tuple(candidate["bbox_pt"]) for candidate in layout["margin_candidates"]}
     fragments = []
     for element in page.findall("text"):
@@ -83,6 +84,8 @@ def page_rows(page, fonts, layout, body_size):
         if not text:
             continue
         span = source_span(element, fonts, text)
+        if exclude_span and exclude_span(span):
+            continue
         if tuple(span.evidence()["bbox_pt"]) not in margin_boxes:
             styles = ("code",) if span.font and MONOSPACE.search(span.font[0]) else ()
             fragments.append(Fragment(span, tuple(fragment_runs(element, styles))))

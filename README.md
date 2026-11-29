@@ -43,6 +43,16 @@ Both ends of the page range are inclusive. Open the HTML in a browser. Use `--fo
 
 Links to sections and captions require a matching PDF destination and a recoverable target within the preview range. Matched footnotes link back to their markers. The JSON keeps the source target and reports unresolved linked text fragments, including destinations outside the range. Code indentation is recovered from glyph spacing and can vary with the PDF's font and encoding.
 
+### Preview tables and figures
+
+Pass `--regions` to reconstruct tables and render figures from reviewed PDF coordinates. The [benchmark region files](benchmarks/regions/) identify regions by PDF fingerprint and 1-based page number. A table specifies increasing row and column boundaries in PDF points. A figure specifies `bbox_pt` as `[left, top, right, bottom]`. Each entry supplies the source caption label and a short description used for image alternative text. Figures require `pdftoppm` alongside the other Poppler tools.
+
+```powershell
+python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --regions benchmarks/regions/toolkit.json --poppler-bin "C:\Program Files\Calibre2\app\bin" > output/toolkit-chapter-3.html
+```
+
+Hermes preserves the source caption and its link target. A table with unreadable cells or text that crosses a grid boundary is preserved as a PNG crop and flagged in the JSON report. The HTML embeds crops so the preview can be opened as a single file. Regions for a new PDF edition must be checked against that edition's fingerprint and coordinates.
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.

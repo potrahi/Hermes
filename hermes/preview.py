@@ -9,14 +9,16 @@ from .prose import (
     CODE_CUE, LIST_MARKER, MONOSPACE, REFERENCE_MARKER, STOP, WORD, Line, Run, append_line, line_spacing,
     normalize_prose, page_rows, read_code_row, row_runs, strip_marker,
 )
+from .regions import attach_captions, build_region, contains_center, read_regions
 
 
-def build_preview(source, start, end, *, poppler_bin=None):
+def build_preview(source, start, end, *, poppler_bin=None, region_file=None):
     if not 1 <= start <= end:
         raise ValueError("Page ranges must be 1-based and in ascending order.")
     report, document, fonts = inspect_document(source, poppler_bin, include_layout=True)
     if end > report["page_count"]:
         raise ValueError(f"The PDF has {report['page_count']} pages.")
+    regions = read_regions(region_file, report)
     layouts = report["layout"]["pages"]
     typical = report["layout"]["typical_body_font"]
     size = typical["size_pt"] if typical else 11
@@ -33,7 +35,12 @@ def build_preview(source, start, end, *, poppler_bin=None):
     for page in document.findall("page")[start - 1:end]:
         number = int(page.attrib["number"])
         layout = layouts[number - 1]
-        rows = page_rows(page, fonts, layout, size)
+        page_regions = regions.get(number, ())
+        rows = page_rows(
+            page, fonts, layout, size,
+            exclude_span=(lambda span: any(contains_center(region.box, span) for region in page_regions))
+            if page_regions else None,
+        )
         lines = list(classify_rows(
             rows, number, float(page.attrib["height"]), layout, typical, size, chapter_depth,
             chapter if number == start else None,
@@ -43,6 +50,11 @@ def build_preview(source, start, end, *, poppler_bin=None):
             if opening:
                 lines = opening
                 title = lines[0].text
+        if page_regions:
+            for region in page_regions:
+                kind, asset = build_region(region, source, page, fonts, poppler_bin)
+                lines.append(Line(number, region.box, region.box[1], (), kind, asset=asset))
+            lines.sort(key=lambda line: line.flow_top)
         assemble_blocks(blocks, lines, layout, size, words)
 
     for block in blocks:
@@ -53,6 +65,7 @@ def build_preview(source, start, end, *, poppler_bin=None):
                 block["kind"] = "review"
                 block["review_flags"] = ["monospace_content_needs_review"]
 
+    links = resolve_links(blocks)
     return {
         "schema_version": 1,
         "source": report["source"],
@@ -60,8 +73,8 @@ def build_preview(source, start, end, *, poppler_bin=None):
         "title": title,
         "coordinate_origin": "top_left",
         "pages_without_text": [page for page in report["pages_without_text"] if start <= page <= end],
-        "link_summary": resolve_links(blocks),
-        "blocks": blocks,
+        "link_summary": links,
+        "blocks": attach_captions(blocks) if regions else blocks,
     }
 
 
@@ -213,6 +226,10 @@ def assemble_blocks(blocks, lines, layout, size, words):
                 block["marker"] = line.marker
             if line.kind == "code":
                 block["code_lines"] = [line]
+            if line.asset is not None:
+                block["asset"] = line.asset
+                if "fallback_reason" in line.asset:
+                    block["review_flags"].append(line.asset["fallback_reason"])
             add_region(block["source_regions"], line)
             blocks.append(block)
         previous = line
@@ -275,21 +292,23 @@ def format_code_block(lines):
 
 
 def serialize_preview(preview):
-    return {
-        **preview,
-        "blocks": [
-            {**block, "runs": [{key: value for key, value in asdict(run).items() if value is not None}
-                               for run in block["runs"]]}
-            for block in preview["blocks"]
-        ],
-    }
+    def serialize_block(block):
+        result = {
+            **block,
+            "runs": [{key: value for key, value in asdict(run).items() if value is not None}
+                     for run in block["runs"]],
+        }
+        if "caption" in block:
+            result["caption"] = serialize_block(block["caption"])
+        return result
+
+    return {**preview, "blocks": [serialize_block(block) for block in preview["blocks"]]}
 
 
 def render_preview(preview):
-    def render_block(block, tag):
-        pages = ",".join(str(region["page"]) for region in block["source_regions"])
+    def render_runs(runs):
         contents = []
-        for run in block["runs"]:
+        for run in runs:
             text = escape(run.text)
             for style in reversed(run.styles):
                 text = f"<{style}>{text}</{style}>"
@@ -297,8 +316,38 @@ def render_preview(preview):
                 anchor = f' id="{run.anchor}" role="doc-noteref"' if run.anchor else ""
                 text = f'<a href="{escape(run.href, quote=True)}"{anchor}>{text}</a>'
             contents.append(text)
-        text = "".join(contents)
+        return "".join(contents)
+
+    def render_block(block, tag):
+        pages = ",".join(str(region["page"]) for region in block["source_regions"])
+        text = render_runs(block["runs"])
         attributes = f'id="{block["id"]}" data-pdf-pages="{pages}"'
+        if block["review_flags"]:
+            attributes += f' data-review="{",".join(block["review_flags"])}"'
+        if block["kind"] in ("figure", "table"):
+            caption = block.get("caption")
+            asset = block["asset"]
+            caption_id = f'{block["id"]}-caption' if caption is None else caption["id"]
+            caption_text = escape(asset["caption_label"]) if caption is None else render_runs(caption["runs"])
+            if block["kind"] == "figure":
+                return (
+                    f'<figure {attributes}><img src="data:image/png;base64,{asset["image_base64"]}"'
+                    f' alt="{escape(asset["description"], quote=True)}">'
+                    f'<figcaption id="{caption_id}">{caption_text}</figcaption></figure>'
+                )
+            head, *rows = asset["rows"]
+            headers = "".join(f'<th scope="col">{escape(cell)}</th>' for cell in head)
+            data = []
+            for row in rows:
+                cells = [f'<td>{escape(cell)}</td>' for cell in row]
+                if asset["row_headers"]:
+                    cells[0] = f'<th scope="row">{escape(row[0])}</th>'
+                data.append("<tr>" + "".join(cells) + "</tr>")
+            return (
+                f'<div class="table-scroll" tabindex="0" role="region" aria-labelledby="{caption_id}">'
+                f'<table {attributes}><caption id="{caption_id}">{caption_text}</caption>'
+                f'<thead><tr>{headers}</tr></thead><tbody>{"".join(data)}</tbody></table></div>'
+            )
         if tag == "li" and block["marker"].isdecimal():
             attributes += f' value="{int(block["marker"])}"'
         if tag == "details":
@@ -313,8 +362,6 @@ def render_preview(preview):
             return f'<aside {attributes} role="doc-footnote"><p>{text} {backlinks}</p></aside>'
         if block["kind"] == "caption":
             attributes += ' class="caption"'
-        if block["review_flags"]:
-            attributes += f' data-review="{",".join(block["review_flags"])}"'
         return f"<{tag} {attributes}>{text}</{tag}>"
 
     def group(block):
@@ -343,6 +390,12 @@ def render_preview(preview):
   body {{ font: 1.1rem/1.55 Georgia, serif; max-width: 64ch; margin: 2rem auto; padding: 0 1.25rem }}
   h1, h2, h3, h4, h5, h6 {{ line-height: 1.2 }}
   .caption {{ font-size: .9em; font-style: italic }}
+  figure {{ margin: 1.5rem 0 }}
+  figure img {{ display: block; max-width: 100%; height: auto }}
+  figcaption, caption {{ font-size: .9em; text-align: left; font-style: italic }}
+  .table-scroll {{ overflow-x: auto; margin: 1.5rem 0 }}
+  table {{ border-collapse: collapse; min-width: 100%; line-height: 1.35 }}
+  th, td {{ border: 1px solid GrayText; padding: .4em .6em; text-align: left; vertical-align: top }}
   details {{ margin: 1rem 0; border-block: 1px solid GrayText; padding: .5rem 0 }}
   summary {{ cursor: pointer }}
   pre {{ overflow: auto; font-size: .8em }}

@@ -1,0 +1,28 @@
+{
+  "sha256": "aa7a4d2ebbabdc88769b2fbf2c6b6fb64e617588a721c9da89d195c8d0972f1a",
+  "regions": [
+    {
+      "page": 117,
+      "kind": "table",
+      "caption": "Figure 3-5",
+      "description": "Eight dates with their date keys, calendar attributes, fiscal month, and holiday and weekday indicators.",
+      "columns_pt": [153, 189, 226, 277, 313, 344, 371, 399, 440, 479, 515],
+      "rows_pt": [340.5, 364.7, 374.2, 383.7, 393.2, 402.7, 412.2, 421.7, 431.2, 442.5],
+      "row_headers": true
+    },
+    {
+      "page": 131,
+      "kind": "figure",
+      "caption": "Figure 3-12",
+      "description": "A star schema with Retail Sales Facts at the center linked to Date, Product, Promotion, Payment Method, Cashier, and Store dimensions. Example filters show January 2013, Snacks, and Boston.",
+      "bbox_pt": [149, 119, 518, 326]
+    },
+    {
+      "page": 131,
+      "kind": "figure",
+      "caption": "Figure 3-13",
+      "description": "A weekly sales report first lists sales by week and promotion, then pivots the same amounts into separate columns for No Promotion and Super Bowl Promotion.",
+      "bbox_pt": [149, 369, 488, 532]
+    }
+  ]
+}
