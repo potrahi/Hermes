@@ -104,6 +104,9 @@ def page_inventory(prepared, blocks, sections):
     for page in report["layout"]["pages"]:
         if "body_geometry_shift" in page["flags"]:
             fallback.setdefault(page["page"], "layout_shift")
+    for entry in report.get("reading_order", []):
+        if entry["status"] == "needs_review":
+            fallback[entry["page"]] = "column_boundaries_need_review"
 
     for page, reason in fallback.items():
         if page != 1:
@@ -186,6 +189,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
         "review": {
             "schema_version": 1, "source": report["source"], "page_count": total,
             "pages_without_text": report["pages_without_text"], "pages": list(inventory.values()),
+            **({"reading_order": report["reading_order"]} if "reading_order" in report else {}),
             "link_summary": links,
             "review_report": review_report(blocks, prepared.profile, 1, total, heading_issues),
         },

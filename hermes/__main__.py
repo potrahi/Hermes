@@ -81,7 +81,9 @@ def main():
                 return
             if arguments.format == "review":
                 report = {
-                    key: report[key] for key in ("source", "page_range", "pages_without_text", "review_report")
+                    key: report[key]
+                    for key in ("source", "page_range", "pages_without_text", "review_report", "reading_order")
+                    if key in report
                 }
             else:
                 report = serialize_preview(report)

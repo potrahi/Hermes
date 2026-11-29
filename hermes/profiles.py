@@ -2,6 +2,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from .columns import load_columns
 from .links import block_link_labels
 from .prose import Run
 from .regions import parse_regions, read_regions
@@ -17,6 +18,7 @@ class BookProfile:
     headings: dict = field(default_factory=dict)
     reviews: dict = field(default_factory=dict)
     regions: dict = field(default_factory=dict)
+    reading_order: dict = field(default_factory=dict)
 
 
 def load_profile(path, report):
@@ -27,7 +29,8 @@ def load_profile(path, report):
         raise ValueError("A book profile must use schema_version 1.")
     if data.get("sha256") != report["source"]["sha256"]:
         raise ValueError("The book profile fingerprint does not match this PDF.")
-    if set(data) - {"schema_version", "sha256", "metadata", "headings", "reviews", "regions", "regions_file"}:
+    if set(data) - {"schema_version", "sha256", "metadata", "headings", "reviews", "regions", "regions_file",
+                    "reading_order"}:
         raise ValueError("The book profile contains an unknown field.")
 
     metadata = data.get("metadata", {})
@@ -48,7 +51,8 @@ def load_profile(path, report):
     elif "regions" in data:
         regions = parse_regions(data["regions"], report)
 
-    return BookProfile({key: value.strip() for key, value in metadata.items()}, headings, reviews, regions)
+    return BookProfile({key: value.strip() for key, value in metadata.items()}, headings, reviews, regions,
+                       load_columns(data.get("reading_order", []), report))
 
 
 def correction_items(items, allowed, label):

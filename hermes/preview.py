@@ -4,6 +4,7 @@ from itertools import groupby
 from pathlib import Path
 from xml.etree.ElementTree import Element
 
+from .columns import ColumnFlow
 from .inspection import inspect_document
 from .layout import normalized_heading
 from .links import FOOTNOTE_MARKER, resolve_links
@@ -58,26 +59,38 @@ def reconstruct_preview(source, start, end, section_title=None):
         number = int(page.attrib["number"])
         layout = layouts[number - 1]
         page_regions = source.regions.get(number, ())
-        rows = page_rows(
-            page, source.fonts, layout, size,
-            exclude_span=(lambda span: any(contains_center(region.box, span) for region in page_regions))
-            if page_regions else None,
-        )
-        lines = list(classify_rows(
-            rows, number, float(page.attrib["height"]), layout, typical, size, chapter_depth,
-            chapter if number == start else None,
-        ))
-        if number == start and chapter is None and not section_title:
-            opening = visual_chapter_opener(lines, page, size)
-            if opening:
-                lines = opening
-                title = lines[0].text
-        if page_regions:
-            for region in page_regions:
-                kind, asset = build_region(region, source.source, page, source.fonts, source.poppler_bin)
-                lines.append(Line(number, region.box, region.box[1], (), kind, asset=asset))
-            lines.sort(key=lambda line: line.flow_top)
-        assemble_blocks(blocks, lines, layout, size, source.words)
+        bands = source.profile.reading_order.get(number)
+        flow = ColumnFlow(bands) if bands else None
+        exclude = (lambda span: any(contains_center(region.box, span) for region in page_regions)) if page_regions else None
+        rows = page_rows(page, source.fonts, layout, size, exclude, flow.position if flow else None)
+        assets = {}
+        if flow:
+            assets = {region: flow.position(region.box) for region in page_regions}
+            if flow.conflicts:
+                rows = page_rows(page, source.fonts, layout, size, exclude)
+                assets.clear()
+            source.report.setdefault("reading_order", []).append({
+                "page": number, "status": "needs_review" if flow.conflicts else "applied",
+                "conflicting_boxes_pt": sorted(set(flow.conflicts)),
+            })
+        groups = {
+            group: list(classify_rows(group_rows, number, float(page.attrib["height"]), layout, typical, size,
+                                      chapter_depth, chapter if number == start else None))
+            for group, group_rows in rows.items()
+        }
+        if number == start and chapter is None and not section_title and len(groups) == 1:
+            group, lines = next(iter(groups.items()))
+            if opening := visual_chapter_opener(lines, page, size):
+                groups[group] = opening
+                title = opening[0].text
+        for region in page_regions:
+            kind, asset = build_region(region, source.source, page, source.fonts, source.poppler_bin)
+            lines = groups.setdefault(assets.get(region, (0, 0)), [])
+            lines.append(Line(number, region.box, region.box[1], (), kind, asset=asset))
+        for _, lines in sorted(groups.items()):
+            if page_regions:
+                lines.sort(key=lambda line: line.flow_top)
+            assemble_blocks(blocks, lines, layout, size, source.words, continue_page=not flow or bool(flow.conflicts))
 
     for block in blocks:
         if block["kind"] == "code":
@@ -113,6 +126,7 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None, pro
         "metadata": prepared.metadata,
         "coordinate_origin": "top_left",
         "pages_without_text": [page for page in report["pages_without_text"] if start <= page <= end],
+        **({"reading_order": report["reading_order"]} if "reading_order" in report else {}),
         "link_summary": links,
         "review_report": review_report(blocks, prepared.profile, start, end, heading_issues),
         "blocks": blocks,
@@ -235,14 +249,16 @@ def fallback_heading(span, text, typical, size):
     )
 
 
-def assemble_blocks(blocks, lines, layout, size, words):
+def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True):
     lines = list(lines)
     spacing = line_spacing(lines, size)
     body_bounds = layout["body_horizontal_bounds_pt"]
     previous = None
     for line in lines:
         current = blocks[-1] if blocks else None
-        can_continue = current and same_block(current, previous, line, spacing, size, body_bounds)
+        can_continue = current and (previous is not None or continue_page) and same_block(
+            current, previous, line, spacing, size, body_bounds,
+        )
         if can_continue:
             if current["kind"] == "code":
                 current["code_lines"].append(line)

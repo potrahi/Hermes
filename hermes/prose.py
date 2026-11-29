@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from statistics import median
 
@@ -76,9 +77,9 @@ def fragment_runs(element, styles=(), href=None):
             yield Run(child.tail, styles, source_href=href)
 
 
-def page_rows(page, fonts, layout, body_size, exclude_span=None):
+def page_rows(page, fonts, layout, body_size, exclude_span=None, position=None):
     margin_boxes = {tuple(candidate["bbox_pt"]) for candidate in layout["margin_candidates"]}
-    fragments = []
+    groups = defaultdict(list)
     for element in page.findall("text"):
         text = " ".join("".join(element.itertext()).split())
         if not text:
@@ -86,10 +87,16 @@ def page_rows(page, fonts, layout, body_size, exclude_span=None):
         span = source_span(element, fonts, text)
         if exclude_span and exclude_span(span):
             continue
-        if tuple(span.evidence()["bbox_pt"]) not in margin_boxes:
+        box = tuple(span.evidence()["bbox_pt"])
+        if box not in margin_boxes:
             styles = ("code",) if span.font and MONOSPACE.search(span.font[0]) else ()
-            fragments.append(Fragment(span, tuple(fragment_runs(element, styles))))
+            group = position(box) if position else (0, 0)
+            groups[group].append(Fragment(span, tuple(fragment_runs(element, styles))))
 
+    return {group: fragment_rows(fragments, body_size) for group, fragments in groups.items()}
+
+
+def fragment_rows(fragments, body_size):
     # Drop caps overlap the following lines, so pair them with the first line
     # that starts beside them before grouping the remaining text by baseline.
     attached = {}

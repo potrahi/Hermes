@@ -117,6 +117,20 @@ Open a completed conversion and select **Review figures**. Choose a detected fig
 
 Hermes saves an editable, fingerprinted profile in `output/web-jobs/book-profiles/` and starts a revision from the original upload. The previous conversion remains in the history with its downloads. Matching uploads use the saved profile automatically. The crop editor also lets you preserve an unreviewed table as an image. Existing structured table grids can be edited in the profile JSON.
 
+### Set the reading order of two-column pages
+
+Add a `reading_order` list to a fingerprinted book profile. Each entry applies to a vertical band on one 1-based PDF page. The coordinates are PDF points from the top left. Leave full-width titles, tables, and notes outside the two-column bands.
+
+```json
+"reading_order": [
+  {"page": 42, "band_pt": [92, 690], "gutter_pt": [288, 320]}
+]
+```
+
+`band_pt` is `[top, bottom]` and `gutter_pt` is `[left, right]` across the space between columns. Hermes reads the left column before the right by default. Set `"direction": "rtl"` to read the right column first. Use separate, non-overlapping bands if full-width text separates two stretches of columns. Unlisted pages use the default reading order.
+
+Preview the page with `--profile` and `--format json` to check block order, or with `--format review` to check the reported result. Browser conversions use matching profiles from the profiles directories described above. If extracted text or a reviewed crop crosses a band edge or occupies the gutter, Hermes reports `needs_review` with the conflicting boxes, uses its default reading order for that page, and links to the original page in a full EPUB.
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.
