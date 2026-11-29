@@ -116,6 +116,9 @@ def suggest_crop(detector, source, analysis, page, label, poppler_bin):
     if len(captions) != 1:
         raise ValueError("This figure does not have a unique detected caption.")
     name, caption = captions[0]
+    for item in analysis.get("automatic_crops", {}).get("items", []):
+        if item["page"] == page and item["caption"] == name and "bbox_pt" in item:
+            return {"suggestion": {key: item[key] for key in ("bbox_pt", "confidence", "description")}}
     geometry = analysis["pages"][page - 1]
     detections = detector.detect(source, page, geometry, poppler_bin)
     boxes = [caption_box(entry) for entry in layout["caption_candidates"] if not entry["possible_inline_reference"]]

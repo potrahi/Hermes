@@ -66,3 +66,12 @@ The discovery pass counts a candidate when its intersection-over-union with a re
 | Holdout | 11 / 11 | 0 | 0 | 2 / 11 |
 
 The counts for discovery are the same with saved profiles. Hermes found the native raster without a caption and the artwork on Fundamentals page 312. The decorative chapter photograph on Inmon page 24 remained excluded. The paired reports under Toolkit Figure 3-13 remained unmatched. On a controlled full-page raster, the model found the center of the illustration but excluded its title and footer. The conversion kept the entire scanned page, and the web upload test preserved the original page for an unmatched native illustration. EPUBCheck passed both exports.
+
+### Boundary refinement after 15c
+
+| Settings | Development passes | Holdout passes | Missing | Inserted crops needing review | Extra |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Without saved profiles | 8 / 13 | 4 / 11 | 9 | 3 | 0 |
+| With saved profiles | 9 / 13 | 4 / 11 | 8 | 3 | 0 |
+
+On DDIA page 140, the native artwork bounds recovered the Thrift BinaryProtocol title and outer frame. On the full-page raster control, the candidate grew from the central flowchart to the full panel, including its title and lower text, while excluding adjacent prose. Low-confidence drawing groups without supporting image bounds retain the standard confidence gate. Three inserted crops still need review. Two lack a unique reading-order anchor and one falls below the reference coverage threshold.

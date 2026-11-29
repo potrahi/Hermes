@@ -4,7 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from xml.etree.ElementTree import fromstring
 
-from hermes.crop_detection import Detection, add_automatic_crops, choose_crop
+from hermes.crop_boundaries import extend_edge
+from hermes.crop_detection import Detection, add_automatic_crops, boundary_candidates, choose_crop
 from hermes.figure_discovery import drawing_groups, figure_candidates, page_frame, pdf_box
 from hermes.regions import Region
 
@@ -15,6 +16,25 @@ PAGE = {"width_pt": 400, "height_pt": 600}
 
 
 class CropDetectionTests(unittest.TestCase):
+    def test_matching_native_boundary_replaces_a_partial_model_box(self):
+        model = Detection((70, 130, 300, 220), .68)
+        bounds = (65, 90, 312, 224)
+        evidence = [{"bbox_pt": bounds, "sources": ["pdf_image", "pdf_drawing", "layout_model"],
+                     "model_confidence": model.score}]
+        [candidate] = boundary_candidates([model], evidence, [CAPTION["bbox_pt"]], [])
+        self.assertEqual(candidate.box, bounds)
+        self.assertTrue(candidate.confirmed_boundary)
+        self.assertEqual(boundary_candidates([model], evidence, [(330, 70, 380, 104)],
+                                             [(60, 95, 110, 110)]), [model])
+        drawings_only = [{**evidence[0], "sources": ["pdf_drawing", "layout_model"]}]
+        self.assertEqual(boundary_candidates([model], drawings_only, [], []), [model])
+
+    def test_raster_edge_stops_at_blank_gutter_and_ignores_separated_prose(self):
+        projection = [True, True, False, False, False, True, True, False, True, True, True]
+        self.assertEqual(extend_edge(projection, 9, -1, 9, 3), 5)
+        self.assertEqual(extend_edge([True] * 7, 3, -1, 2, 3), 3)
+        self.assertEqual(extend_edge([True] * 7, 3, -1, 5, 3), 0)
+
     def test_captions_are_excluded_from_crop_and_ambiguous_matches_are_rejected(self):
         boxes = [CAPTION["bbox_pt"]]
         central = Detection((62, 80, 310, 227), .92)

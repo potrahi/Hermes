@@ -6,7 +6,8 @@ from collections import Counter
 from dataclasses import dataclass
 from threading import Lock
 
-from .figure_discovery import document_geometry, figure_candidates
+from .crop_boundaries import refine_scan_candidates
+from .figure_discovery import document_geometry, figure_candidates, same_region
 from .inspection import render_pdf_page
 from .layout import CAPTION_PREFIX, normalized_heading, read_spans
 from .regions import Region, intersects
@@ -24,6 +25,11 @@ SUGGEST_CONFIDENCE = 0.40
 class Detection:
     box: tuple[float, float, float, float]
     score: float
+    sources: tuple[str, ...] = ()
+
+    @property
+    def confirmed_boundary(self):
+        return "pdf_image" in self.sources and ("pdf_drawing" in self.sources or self.score >= 0.60)
 
 
 def check_model_dir(directory):
@@ -83,6 +89,24 @@ def caption_box(entry):
     return entry.get("caption_bbox_pt", entry["bbox_pt"])
 
 
+def boundary_candidates(detections, discovered, excluded, spans):
+    refined = [
+        Detection(item["bbox_pt"], item.get("model_confidence", 0), tuple(item["sources"]))
+        for item in discovered
+    ]
+    usable = [
+        item for item in refined
+        if (item.confirmed_boundary or "raster_edges" in item.sources
+            or ("pdf_drawing" in item.sources and item.score >= AUTO_CONFIDENCE))
+        and not any(intersects(item.box, box) for box in excluded)
+        and not crosses_text(item.box, spans)
+    ]
+    return usable + [
+        detection for detection in detections
+        if not any(same_region(detection.box, item.box, True) for item in usable)
+    ]
+
+
 def choose_crop(detections, caption, geometry, caption_boxes):
     left, top, right, bottom = caption_box(caption)
     candidates = []
@@ -94,11 +118,13 @@ def choose_crop(detections, caption, geometry, caption_boxes):
             continue
         gap = max(0, top - y2, y1 - bottom)
         shared_width = max(0, min(right, x2) - max(left, x1))
-        if (detection.score < SUGGEST_CONFIDENCE or gap > 75 or x2 - x1 < 20 or y2 - y1 < 14
+        if ((detection.score < SUGGEST_CONFIDENCE and not detection.confirmed_boundary)
+                or gap > 75 or x2 - x1 < 20 or y2 - y1 < 14
                 or shared_width < 0.35 * min(right - left, x2 - x1)
                 or any(intersects(detection.box, box) for box in caption_boxes)):
             continue
-        candidates.append((gap + 24 * (1 - detection.score), detection))
+        score = max(AUTO_CONFIDENCE, detection.score) if detection.confirmed_boundary else detection.score
+        candidates.append((gap + 24 * (1 - score), detection))
     candidates.sort(key=lambda entry: entry[0])
     if not candidates:
         return None, "no_matching_detection"
@@ -112,7 +138,7 @@ def choose_crop(detections, caption, geometry, caption_boxes):
            min(geometry["height_pt"], y2 + 2))
     if any(intersects(box, caption_box) for caption_box in caption_boxes):
         box = best.box
-    return Detection(box, best.score), None
+    return Detection(box, best.score, best.sources), None
 
 
 def similar_boxes(a, b):
@@ -183,17 +209,27 @@ def add_automatic_crops(prepared, detector, progress):
             except (OSError, ValueError) as failure:
                 error = str(failure)[:1000]
                 LOGGER.warning("Visual figure detection stopped: %s", error)
+        page_candidates = figure_candidates(images, drawings, detections, geometry)
+        if "scan_or_graphic_page" in signals and not images and any(
+            candidate["sources"] == ["layout_model"] for candidate in page_candidates
+        ):
+            try:
+                refine_scan_candidates(prepared.source, page, geometry, prepared.poppler_bin, page_candidates)
+            except (ImportError, OSError, ValueError) as failure:
+                LOGGER.warning("Could not refine scan boundaries on PDF page %s: %s", page, failure)
         discovered.append({
             "page": page, "signals": signals,
-            "candidates": figure_candidates(images, drawings, detections, geometry),
+            "candidates": page_candidates,
         })
         if not captions:
             continue
         caption_boxes = [caption_box(entry) for entry in layout["caption_candidates"]
                          if not entry["possible_inline_reference"]]
-        proposals = [(label, entry, *choose_crop(detections, entry, geometry, caption_boxes))
-                     for label, entry in captions]
         spans = [span.evidence()["bbox_pt"] for span in read_spans(prepared.pages[page - 1], prepared.fonts)]
+        excluded = [*caption_boxes, *(region.box for region in prepared.regions.get(page, ()))]
+        boundaries = boundary_candidates(detections, page_candidates, excluded, spans)
+        proposals = [(label, entry, *choose_crop(boundaries, entry, geometry, caption_boxes))
+                     for label, entry in captions]
         for label, caption, match, reason in proposals:
             result = {"page": page, "caption": label, "status": "needs_review"}
             if error:
@@ -201,8 +237,11 @@ def add_automatic_crops(prepared, detector, progress):
             if match:
                 box = match.box
                 description = caption_description(label, caption)
-                result.update(bbox_pt=box, confidence=round(match.score, 3), description=description)
-                if match.score < AUTO_CONFIDENCE:
+                result.update(bbox_pt=box, confidence=round(match.score, 3) if match.score else None,
+                              description=description)
+                if match.sources:
+                    result["boundary_sources"] = match.sources
+                if match.score < AUTO_CONFIDENCE and not match.confirmed_boundary:
                     reason = "low_confidence"
                 elif any(other is not None and intersects(box, other.box)
                          for other_label, _, other, _ in proposals if other_label != label):

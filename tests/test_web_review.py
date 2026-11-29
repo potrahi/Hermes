@@ -1,12 +1,27 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 from zipfile import ZipFile
 
-from hermes.web_review import revised_profile, review_items
+from hermes.web_review import revised_profile, review_items, suggest_crop
 
 
 class ReviewTests(unittest.TestCase):
+    def test_suggestion_reuses_refined_bounds_recorded_by_conversion(self):
+        detector = Mock()
+        suggestion = {"bbox_pt": [20, 30, 100, 160], "confidence": None, "description": "A diagram."}
+        analysis = {
+            "page_count": 1,
+            "layout": {"pages": [{"caption_candidates": [
+                {"type": "figure", "label": "1-1", "possible_inline_reference": False},
+            ]}]},
+            "automatic_crops": {"items": [{"page": 1, "caption": "Figure 1-1", **suggestion}]},
+        }
+        self.assertEqual(suggest_crop(detector, Path("book.pdf"), analysis, 1, "Figure 1-1", None),
+                         {"suggestion": suggestion})
+        detector.detect.assert_not_called()
+
     def test_review_lists_rendered_and_unreviewed_figures(self):
         profile = {
             "regions": [
