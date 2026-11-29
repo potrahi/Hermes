@@ -1,0 +1,225 @@
+import json
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from queue import Queue
+from uuid import UUID, uuid4
+
+
+ARTIFACTS = {
+    "epub": ("book.epub", "application/epub+zip", ".epub"),
+    "analysis": ("analysis.json", "application/json", "-analysis.json"),
+    "review": ("review.json", "application/json", "-review.json"),
+}
+ACTIVE = {"queued", "running"}
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def write_json(path, data):
+    draft = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+            draft = Path(stream.name)
+            json.dump(data, stream, ensure_ascii=False, indent=2)
+        # On Windows a brief reader can hold the destination open during replace.
+        for delay in (0.01, 0.03, 0.08, None):
+            try:
+                draft.replace(path)
+                break
+            except PermissionError:
+                if delay is None:
+                    raise
+                time.sleep(delay)
+    finally:
+        if draft is not None:
+            draft.unlink(missing_ok=True)
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def attempt_directory(directory, job):
+    return directory / job["id"] / f'attempt-{job["attempt"]}'
+
+
+def lock_directory(directory):
+    lock = (directory / "server.lock").open("a+b")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        lock.close()
+        raise OSError(f"Another Hermes server may be using {directory}.") from error
+    return lock
+
+
+class Jobs:
+    def __init__(self, directory, poppler_bin, profiles):
+        self.directory = directory.resolve()
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.directory_lock = lock_directory(self.directory)
+        self.poppler_bin = poppler_bin
+        self.profiles = profiles
+        self.queue = Queue()
+        self.lock = threading.Lock()
+        self.closed = False
+        self.process = None
+        try:
+            for job in self.records():
+                if job["status"] in ACTIVE:
+                    self.update(job, status="interrupted", stage="Conversion interrupted")
+            self.thread = threading.Thread(target=self.run, daemon=True)
+            self.thread.start()
+        except Exception:
+            self.directory_lock.close()
+            raise
+
+    def record_path(self, job_id):
+        return self.directory / job_id / "job.json"
+
+    def records(self):
+        for path in self.directory.glob("*/job.json"):
+            if self.valid_id(path.parent.name):
+                yield read_json(path)
+
+    @staticmethod
+    def valid_id(job_id):
+        try:
+            return UUID(job_id).hex == job_id
+        except ValueError:
+            return False
+
+    def update(self, job, **updates):
+        job = {**job, **updates, "updated_at": timestamp()}
+        write_json(self.record_path(job["id"]), job)
+        return job
+
+    def get(self, job_id):
+        if not self.valid_id(job_id):
+            return None
+        try:
+            return read_json(self.record_path(job_id))
+        except FileNotFoundError:
+            return None
+
+    def public(self, job):
+        if job["status"] == "running":
+            try:
+                current = read_json(attempt_directory(self.directory, job) / "progress.json")
+                job = {**job, "stage": current["stage"], "percent": current["percent"]}
+            except FileNotFoundError:
+                pass
+        if job["status"] == "completed":
+            job = {**job, "downloads": {key: f'/api/jobs/{job["id"]}/download/{key}' for key in ARTIFACTS}}
+        return job
+
+    def list(self):
+        return sorted(
+            (self.public(job) for job in self.records()),
+            key=lambda job: (job["created_at"], job["id"]), reverse=True,
+        )
+
+    def submit(self, filename, stream, length):
+        job_id = uuid4().hex
+        directory = self.directory / job_id
+        directory.mkdir()
+        source = directory / "source.pdf"
+        try:
+            with source.open("wb") as output:
+                header = stream.read(min(length, 1024))
+                if b"%PDF-" not in header:
+                    raise ValueError("The upload does not contain a PDF header.")
+                output.write(header)
+                remaining = length - len(header)
+                while remaining:
+                    chunk = stream.read(min(remaining, 1024 * 1024))
+                    if not chunk:
+                        raise ValueError("The PDF upload ended before all bytes arrived.")
+                    output.write(chunk)
+                    remaining -= len(chunk)
+            job = self.update(
+                {"id": job_id, "filename": filename, "size": length, "created_at": timestamp()},
+                attempt=1, status="queued", stage="Waiting for the conversion worker", percent=0, error=None,
+            )
+        except (OSError, ValueError):
+            source.unlink(missing_ok=True)
+            directory.rmdir()
+            raise
+        self.queue.put(job_id)
+        return self.public(job)
+
+    def retry(self, job_id):
+        with self.lock:
+            job = self.get(job_id)
+            if job is None:
+                return None
+            if job["status"] not in ("failed", "interrupted"):
+                raise ValueError("Only failed or interrupted jobs can be retried.")
+            job = self.update(
+                job, attempt=job["attempt"] + 1, status="queued",
+                stage="Waiting for the conversion worker", percent=0, error=None,
+            )
+            self.queue.put(job_id)
+            return self.public(job)
+
+    def run(self):
+        while (job_id := self.queue.get()) is not None:
+            with self.lock:
+                if self.closed:
+                    return
+                job = self.get(job_id)
+                if not job or job["status"] != "queued":
+                    continue
+                job = self.update(job, status="running", stage="Starting the conversion worker", percent=2)
+                attempt = attempt_directory(self.directory, job)
+                attempt.mkdir()
+                args = [
+                    sys.executable, "-m", "hermes.web_worker",
+                    str(self.directory / job_id / "source.pdf"), str(attempt), str(self.profiles),
+                    f'--filename={job["filename"]}',
+                ]
+                if self.poppler_bin:
+                    args.extend(("--poppler-bin", str(self.poppler_bin)))
+                try:
+                    with (attempt / "worker.log").open("wb") as log:
+                        self.process = subprocess.Popen(
+                            args, stdout=log, stderr=subprocess.STDOUT,
+                            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+                        )
+                except OSError:
+                    self.update(job, status="failed", stage="Conversion failed", error="The Python worker could not start.")
+                    continue
+                process = self.process
+            code = process.wait()
+            with self.lock:
+                self.process = None
+                if self.closed:
+                    self.update(job, status="interrupted", stage="Conversion interrupted")
+                elif code == 0 and all((attempt / file).is_file() for file, _, _ in ARTIFACTS.values()):
+                    self.update(job, status="completed", stage="Ready to download", percent=100)
+                else:
+                    error_path = attempt / "error.json"
+                    error = read_json(error_path)["message"] if error_path.exists() else "The conversion worker stopped unexpectedly."
+                    self.update(job, status="failed", stage="Conversion failed", error=error)
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self.queue.put(None)
+            if self.process and self.process.poll() is None:
+                self.process.terminate()
+        self.thread.join(timeout=5)
+        self.directory_lock.close()

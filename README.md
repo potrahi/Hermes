@@ -88,6 +88,16 @@ python -m hermes export "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --fu
 
 The full-book report inventories every PDF page and records blank pages, image-only pages, and pages with supplemental source images. It also records open block issues and unresolved PDF links. The two full editions are working conversions that still have unreviewed technical content. Use EPUBCheck on the `-full.epub` outputs as well as the samples.
 
+### Run the local browser interface
+
+```powershell
+python -m hermes serve --poppler-bin "C:\Program Files\Calibre2\app\bin"
+```
+
+Open `http://127.0.0.1:8765/` in a browser on the same computer. Choose or drop a PDF, then select **Convert to EPUB**. The app shows the progress of each job and provides the EPUB, PDF analysis, and review report when it completes. The browser uses plain HTML, CSS, and JavaScript. The server uses the Python standard library and the same Poppler tools as the CLI.
+
+Hermes saves uploads and job history in `output/web-jobs/` by default. After a server restart, use **Retry conversion** to restart an interrupted job from its saved PDF. A PDF that matches a profile fingerprint uses that profile automatically. The server looks for profile JSON files in `benchmarks/profiles/` by default. Set `--jobs-dir`, `--profiles-dir`, or `--port` to use other local settings.
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.

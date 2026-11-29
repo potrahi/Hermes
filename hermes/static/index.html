@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hermes · PDF to EPUB</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell brand"><span class="mark" aria-hidden="true">H</span><span>Hermes</span></div>
+  </header>
+  <main class="shell">
+    <h1>Convert PDF to EPUB</h1>
+    <p class="intro">Create a reflowable ebook from a technical PDF.</p>
+    <div class="workspace">
+      <section class="card" aria-labelledby="source-heading">
+        <h2 id="source-heading">Source PDF</h2>
+        <form id="convert-form">
+          <input type="file" id="source-file" class="visually-hidden" accept="application/pdf,.pdf">
+          <label class="drop-zone" id="drop-zone" for="source-file">
+            <span class="file-symbol" aria-hidden="true"></span>
+            <strong id="file-label">Choose a PDF</strong>
+            <span id="file-hint">or drop one here</span>
+          </label>
+          <div class="form-actions">
+            <p class="error" id="upload-error" role="alert" hidden></p>
+            <button type="submit" class="primary" id="submit" disabled>Convert to EPUB</button>
+          </div>
+        </form>
+      </section>
+      <section class="card result" aria-labelledby="result-heading">
+        <h2 id="result-heading">Conversion</h2>
+        <p id="empty-result" class="muted">Choose a PDF to start a conversion.</p>
+        <div id="job-result" hidden>
+          <h3 id="job-name"></h3>
+          <p id="job-stage" role="status"></p>
+          <label for="job-progress" class="visually-hidden">Conversion progress</label>
+          <progress id="job-progress" max="100" value="0"></progress>
+          <p id="job-error" class="error" hidden></p>
+          <button type="button" id="retry" class="secondary" hidden>Retry conversion</button>
+          <div id="downloads" class="downloads" hidden>
+            <a class="primary download" id="download-epub">Download EPUB</a>
+            <a id="download-analysis">PDF analysis</a>
+            <a id="download-review">Review report</a>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section class="history" aria-labelledby="history-heading">
+      <h2 id="history-heading">Recent conversions</h2>
+      <p id="empty-history" class="muted">No conversions yet.</p>
+      <ul id="jobs" class="jobs"></ul>
+      <p id="connection-error" class="error" role="status" hidden></p>
+    </section>
+  </main>
+</body>
+</html>

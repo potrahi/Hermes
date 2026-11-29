@@ -1,0 +1,148 @@
+import json
+import shutil
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path, PureWindowsPath
+from urllib.parse import quote, unquote, urlsplit
+
+from .jobs import ARTIFACTS, Jobs, attempt_directory
+
+
+STATIC = Path(__file__).with_name("static")
+ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+}
+
+
+class LocalServer(ThreadingHTTPServer):
+    allow_reuse_address = False
+
+    def __init__(self, port, jobs_dir, poppler_bin, profiles):
+        super().__init__(("127.0.0.1", port), Handler)
+        try:
+            self.jobs = Jobs(jobs_dir, poppler_bin, profiles)
+        except Exception:
+            self.server_close()
+            raise
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 30
+
+    def local_request(self):
+        port = self.server.server_port
+        allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if port == 80:
+            allowed.update(("127.0.0.1", "localhost"))
+        host, origin = self.headers.get("Host"), self.headers.get("Origin")
+        if host in allowed and (origin is None or origin == f"http://{host}"):
+            return True
+        self.json_response({"error": "This request did not come from the local app."}, HTTPStatus.FORBIDDEN)
+        return False
+
+    def headers_for(self, status, content_type, length):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        )
+
+    def json_response(self, payload, status=HTTPStatus.OK):
+        content = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.headers_for(status, "application/json; charset=utf-8", len(content))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def file_response(self, path, content_type, name=None):
+        try:
+            stream = path.open("rb")
+        except FileNotFoundError:
+            self.json_response({"error": "The file was not found."}, HTTPStatus.NOT_FOUND)
+            return
+        with stream:
+            self.headers_for(HTTPStatus.OK, content_type, path.stat().st_size)
+            if name:
+                self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(name, safe='')}")
+            self.end_headers()
+            try:
+                shutil.copyfileobj(stream, self.wfile)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def do_GET(self):
+        if not self.local_request():
+            return
+        path = urlsplit(self.path).path
+        if path in ASSETS:
+            file, content_type = ASSETS[path]
+            self.file_response(STATIC / file, content_type)
+            return
+        if path == "/api/jobs":
+            self.json_response({"jobs": self.server.jobs.list()})
+            return
+        parts = path.strip("/").split("/")
+        if len(parts) >= 3 and parts[:2] == ["api", "jobs"]:
+            job = self.server.jobs.get(parts[2])
+            if job and len(parts) == 3:
+                self.json_response(self.server.jobs.public(job))
+                return
+            if job and len(parts) == 5 and parts[3] == "download" and parts[4] in ARTIFACTS:
+                if job["status"] != "completed":
+                    self.json_response({"error": "Downloads are available after conversion."}, HTTPStatus.CONFLICT)
+                    return
+                file, content_type, suffix = ARTIFACTS[parts[4]]
+                path = attempt_directory(self.server.jobs.directory, job) / file
+                self.file_response(path, content_type, Path(job["filename"]).stem + suffix)
+                return
+        self.json_response({"error": "The requested resource was not found."}, HTTPStatus.NOT_FOUND)
+
+    def do_POST(self):
+        if not self.local_request():
+            return
+        path = urlsplit(self.path).path
+        try:
+            if path == "/api/jobs":
+                if self.headers.get_content_type() != "application/pdf":
+                    self.json_response({"error": "Choose a PDF file."}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                if length < 1 or self.headers.get("Transfer-Encoding"):
+                    raise ValueError("The PDF upload requires a positive Content-Length.")
+                name = PureWindowsPath(unquote(self.headers.get("X-Filename", "book.pdf"))).name
+                name = "".join(character for character in name if character.isprintable()).strip()
+                if not name.lower().endswith(".pdf"):
+                    raise ValueError("The source filename must end in .pdf.")
+                job = self.server.jobs.submit(name, self.rfile, length)
+                self.json_response(job, HTTPStatus.ACCEPTED)
+                return
+            parts = path.strip("/").split("/")
+            if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "retry":
+                job = self.server.jobs.retry(parts[2])
+                if job:
+                    self.json_response(job, HTTPStatus.ACCEPTED)
+                    return
+        except ValueError as error:
+            self.json_response({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+            return
+        except OSError:
+            self.json_response({"error": "The local job could not be saved. Check the job directory."}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self.json_response({"error": "The requested resource was not found."}, HTTPStatus.NOT_FOUND)
+
+
+def serve(port, jobs_dir, poppler_bin, profiles):
+    with LocalServer(port, jobs_dir, poppler_bin, profiles) as server:
+        print(f"Hermes is running at http://127.0.0.1:{server.server_port}/", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.jobs.close()

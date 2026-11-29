@@ -1,0 +1,101 @@
+:root {
+  color-scheme: light;
+  font: 100% / 1.45 system-ui, sans-serif;
+  --paper: #f7f5ef;
+  --surface: #fffdf9;
+  --ink: #252223;
+  --muted: #645d62;
+  --rule: #ddd7d5;
+  --accent: #572d55;
+  --accent-hover: #411e3f;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); }
+.shell { max-width: 70rem; margin: 0 auto; padding-inline: clamp(1rem, 5vw, 3rem); }
+.topbar { border-bottom: 1px solid var(--rule); background: var(--surface); }
+.brand { display: flex; align-items: center; gap: .65rem; min-height: 3.7rem; font: 1.4rem Georgia, serif; }
+.mark { display: grid; place-items: center; width: 1.85rem; height: 1.85rem; border-radius: .35rem; color: white; background: var(--accent); }
+main { padding-block: clamp(2.4rem, 7vw, 5rem); }
+h1, h2, h3, p { margin: 0; }
+h1 { font: 400 clamp(2.5rem, 7vw, 4.65rem) / 1.06 Georgia, serif; letter-spacing: -.045em; }
+h2 { font-size: 1.12rem; font-weight: 650; }
+h3 { font-size: 1rem; overflow-wrap: anywhere; }
+.intro { color: var(--muted); font-size: 1.05rem; margin-block: .75rem 2rem; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 1rem; }
+.card { min-width: 0; padding: clamp(1rem, 3vw, 1.6rem); border: 1px solid var(--rule); border-radius: .85rem; background: var(--surface); }
+.card h2 { margin-bottom: 1rem; }
+.drop-zone {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: .35rem;
+  min-height: 11rem;
+  padding: 1.15rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+  border: 1px dashed #a890a4;
+  border-radius: .6rem;
+  background: #f8f1f6;
+  color: var(--accent);
+  cursor: pointer;
+}
+.drop-zone:hover, .drop-zone.is-over { border-color: var(--accent); background: #f1e5ee; }
+.drop-zone > span:last-child { color: var(--muted); font-size: .9rem; }
+.file-symbol {
+  width: 1.4rem;
+  height: 1.75rem;
+  margin-bottom: .35rem;
+  border: 1.5px solid currentColor;
+  border-radius: .2rem;
+  background: linear-gradient(currentColor, currentColor) center 58% / 55% 1px no-repeat,
+              linear-gradient(currentColor, currentColor) center 73% / 55% 1px no-repeat;
+}
+.form-actions { display: flex; flex-direction: column; gap: .8rem; align-items: flex-start; margin-top: 1rem; }
+button, .primary { font: inherit; cursor: pointer; }
+.primary, .secondary {
+  display: inline-block;
+  padding: .58rem .92rem;
+  border: 1px solid transparent;
+  border-radius: .42rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+.primary { background: var(--accent); color: white; }
+.primary:hover { background: var(--accent-hover); }
+.primary:disabled { background: #ebe4e8; color: #6b5f68; cursor: default; }
+.secondary { background: transparent; border-color: var(--rule); color: var(--accent); }
+.secondary:hover { background: #f8f1f6; }
+:focus-visible, #source-file:focus-visible + .drop-zone { outline: 2px solid var(--accent); outline-offset: 3px; }
+.muted { color: var(--muted); }
+.error { color: #9c3128; overflow-wrap: anywhere; }
+.result p, .result progress, .result button, .downloads { margin-top: .65rem; }
+#job-stage { color: var(--muted); overflow-wrap: anywhere; }
+progress { width: 100%; height: .7rem; accent-color: var(--accent); }
+.downloads { display: flex; flex-wrap: wrap; align-items: center; gap: .85rem; }
+.downloads a:not(.primary) { color: var(--accent); text-underline-offset: .15em; }
+.history { margin-top: 2rem; }
+.history h2, .history > p { margin-bottom: .65rem; }
+.jobs { margin: 0; padding: 0; list-style: none; }
+.job-button {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: .8rem;
+  padding: .62rem .75rem;
+  text-align: left;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+}
+.job-button:hover, .job-button[aria-current="true"] { background: #f1e9ee; }
+.job-button span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.job-button span:last-child { color: var(--muted); font-size: .88rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 42rem) {
+  .workspace { grid-template-columns: 1fr; }
+  .downloads { align-items: flex-start; }
+}

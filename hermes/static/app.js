@@ -1,0 +1,189 @@
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const form = byId("convert-form");
+const input = byId("source-file");
+const dropZone = byId("drop-zone");
+const submit = byId("submit");
+const retry = byId("retry");
+const history = byId("jobs");
+const downloads = {
+  epub: byId("download-epub"),
+  analysis: byId("download-analysis"),
+  review: byId("download-review"),
+};
+const labels = {
+  queued: "Queued",
+  running: "In progress",
+  completed: "Ready",
+  failed: "Failed",
+  interrupted: "Interrupted",
+};
+
+let selectedFile = null;
+let selectedJob = null;
+let jobs = [];
+let uploading = false;
+let retrying = false;
+let activeRefresh = 0;
+let timer;
+
+function showMessage(id, value) {
+  const element = byId(id);
+  if (element.textContent !== value) element.textContent = value;
+  element.hidden = !value;
+}
+
+function selectFile(file) {
+  selectedFile = file && file.name.toLowerCase().endsWith(".pdf") ? file : null;
+  const size = (selectedFile?.size ?? 0) / 1024;
+  byId("file-label").textContent = selectedFile ? selectedFile.name : "Choose a PDF";
+  byId("file-hint").textContent = selectedFile
+    ? `${size >= 1024 ? `${(size / 1024).toFixed(1)} MB` : `${Math.ceil(size)} KB`} · choose another file`
+    : "or drop one here";
+  showMessage("upload-error", file && !selectedFile ? "Choose a file with a .pdf extension." : "");
+  submit.disabled = !selectedFile || uploading;
+}
+
+async function request(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "The request could not be completed.");
+  return data;
+}
+
+function renderResult(job) {
+  byId("empty-result").hidden = Boolean(job);
+  byId("job-result").hidden = !job;
+  if (!job) return;
+  byId("job-name").textContent = job.filename;
+  showMessage("job-stage", job.status === "running" ? `${job.stage} · ${job.percent}%` : job.stage);
+  const progress = byId("job-progress");
+  progress.value = job.percent;
+  progress.hidden = !["queued", "running"].includes(job.status);
+  showMessage("job-error", job.error || "");
+  retry.hidden = !["failed", "interrupted"].includes(job.status);
+  retry.disabled = retrying;
+  byId("downloads").hidden = !job.downloads;
+  for (const [key, link] of Object.entries(downloads)) {
+    if (job.downloads) link.href = job.downloads[key];
+    else link.removeAttribute("href");
+  }
+}
+
+function renderJobs() {
+  const job = jobs.find((item) => item.id === selectedJob) || jobs[0];
+  selectedJob = job?.id ?? null;
+  renderResult(job);
+  byId("empty-history").hidden = jobs.length > 0;
+  const focused = document.activeElement?.dataset.jobId;
+  const items = jobs.map((entry) => {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.className = "job-button";
+    button.type = "button";
+    button.dataset.jobId = entry.id;
+    button.setAttribute("aria-current", String(entry.id === selectedJob));
+    const name = document.createElement("span");
+    name.textContent = entry.filename;
+    const status = document.createElement("span");
+    status.textContent = labels[entry.status] || entry.status;
+    button.append(name, status);
+    item.append(button);
+    return item;
+  });
+  history.replaceChildren(...items);
+  if (focused) history.querySelector(`[data-job-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+async function refresh() {
+  clearTimeout(timer);
+  const number = ++activeRefresh;
+  try {
+    const response = await request("/api/jobs");
+    if (number !== activeRefresh) return;
+    jobs = response.jobs;
+    renderJobs();
+    showMessage("connection-error", "");
+    if (jobs.some((job) => ["queued", "running"].includes(job.status))) {
+      timer = setTimeout(refresh, 1200);
+    }
+  } catch {
+    if (number !== activeRefresh) return;
+    showMessage("connection-error", "Connection lost. Hermes will reconnect when the local server is running.");
+    timer = setTimeout(refresh, 2400);
+  }
+}
+
+input.addEventListener("change", () => selectFile(input.files[0]));
+dropZone.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  dropZone.classList.add("is-over");
+});
+dropZone.addEventListener("dragleave", () => dropZone.classList.remove("is-over"));
+dropZone.addEventListener("drop", (event) => {
+  event.preventDefault();
+  dropZone.classList.remove("is-over");
+  input.value = "";
+  if (event.dataTransfer.files.length !== 1) {
+    selectFile(null);
+    showMessage("upload-error", "Choose one PDF per conversion.");
+    return;
+  }
+  selectFile(event.dataTransfer.files[0]);
+});
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!selectedFile || uploading) return;
+  const file = selectedFile;
+  uploading = true;
+  submit.disabled = true;
+  submit.textContent = "Uploading PDF…";
+  showMessage("upload-error", "");
+  try {
+    const job = await request("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/pdf", "X-Filename": encodeURIComponent(file.name) },
+      body: file,
+    });
+    selectedJob = job.id;
+    jobs = [job, ...jobs];
+    renderJobs();
+    if (selectedFile === file) {
+      input.value = "";
+      selectFile(null);
+    }
+    await refresh();
+  } catch (error) {
+    showMessage("upload-error", error.message);
+  } finally {
+    uploading = false;
+    submit.textContent = "Convert to EPUB";
+    submit.disabled = !selectedFile;
+  }
+});
+
+history.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-job-id]");
+  if (!button) return;
+  selectedJob = button.dataset.jobId;
+  renderJobs();
+});
+
+retry.addEventListener("click", async () => {
+  if (!selectedJob || retrying) return;
+  retrying = true;
+  retry.disabled = true;
+  try {
+    await request(`/api/jobs/${selectedJob}/retry`, { method: "POST" });
+    await refresh();
+  } catch (error) {
+    showMessage("job-error", error.message);
+  } finally {
+    retrying = false;
+    retry.disabled = false;
+  }
+});
+
+refresh();

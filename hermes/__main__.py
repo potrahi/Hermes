@@ -22,6 +22,10 @@ def main():
     export = commands.add_parser("export", help="Write a reflowable EPUB from a PDF.")
     export.add_argument("--output", type=Path, required=True, help="Destination EPUB file.")
     export.add_argument("--review-output", type=Path, help="Write the complete book's review report as JSON.")
+    web = commands.add_parser("serve", help="Start the local browser interface.")
+    web.add_argument("--port", type=int, default=8765, help="Loopback port (default: 8765).")
+    web.add_argument("--jobs-dir", type=Path, default=Path("output/web-jobs"))
+    web.add_argument("--profiles-dir", type=Path, default=Path(__file__).resolve().parent.parent / "benchmarks/profiles")
     mode = export.add_mutually_exclusive_group(required=True)
     mode.add_argument("--pages", nargs=2, type=int, metavar=("START", "END"))
     mode.add_argument("--full", action="store_true", help="Export the complete PDF with chapter navigation.")
@@ -30,12 +34,18 @@ def main():
         corrections = command.add_mutually_exclusive_group()
         corrections.add_argument("--regions", type=Path, help="Use reviewed grids and figures from a JSON file.")
         corrections.add_argument("--profile", type=Path, help="Apply a fingerprinted book profile from a JSON file.")
-    for command in (inspect, preview, export):
+    for command in (inspect, preview, export, web):
         command.add_argument(
             "--poppler-bin", type=Path, help="Directory containing Poppler's pdftohtml and pdfinfo."
         )
     arguments = parser.parse_args()
     try:
+        if arguments.command == "serve":
+            from .web import serve
+            if not 0 <= arguments.port <= 65535:
+                raise ValueError("The port must be between 0 and 65535.")
+            serve(arguments.port, arguments.jobs_dir, arguments.poppler_bin, arguments.profiles_dir.resolve())
+            return
         if arguments.command == "inspect":
             report = inspect_pdf(arguments.pdf, arguments.poppler_bin, include_layout=arguments.layout)
         else:

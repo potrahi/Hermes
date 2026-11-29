@@ -70,7 +70,7 @@ def blank_raster(pixels, width, height):
     )
 
 
-def snapshot_pages(prepared, pages):
+def snapshot_pages(prepared, pages, progress):
     def snapshot(number):
         png = render_page(prepared, number)
         if not png.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -78,7 +78,12 @@ def snapshot_pages(prepared, pages):
         return png
 
     with ThreadPoolExecutor(max_workers=4) as executor:
-        return dict(zip(pages, executor.map(snapshot, pages), strict=True))
+        images = {}
+        for index, (page, png) in enumerate(zip(pages, executor.map(snapshot, pages), strict=True), 1):
+            images[page] = png
+            if index % 5 == 0 or index == len(pages):
+                progress(f"Rendering original pages ({index}/{len(pages)})", 60 + index * 32 // len(pages))
+        return images
 
 
 def page_inventory(prepared, blocks, sections):
@@ -136,7 +141,10 @@ def insert_page_markers(blocks, section, inventory):
     return result
 
 
-def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None):
+def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None, progress=None):
+    if progress is None:
+        progress = lambda stage, percent: None
+    progress("Analyzing PDF", 5)
     prepared = prepare_source(source, poppler_bin, region_file, profile_file)
     report = prepared.report
     total = report["page_count"]
@@ -144,6 +152,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None)
     manuscripts = []
     heading_issues = []
     for section in sections:
+        progress(f"Reconstructing {section.title}", 15 + section.first_page * 35 // total)
         title, blocks, issues = reconstruct_preview(prepared, section.first_page, section.last_page, section.title)
         manuscripts.append((section, title, blocks))
         heading_issues.extend(issues)
@@ -152,17 +161,19 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None)
     links = resolve_links(blocks, {number: page_anchor(number) for number in range(1, total + 1)})
     manuscripts = [(section, title, attach_captions(blocks)) for section, title, blocks in manuscripts]
     blocks = [block for _, _, section_blocks in manuscripts for block in section_blocks]
+    progress("Checking source page coverage", 55)
     inventory = page_inventory(prepared, blocks, sections)
     pages = [
         page for page, row in inventory.items()
         if row["status"] in ("cover", "source_image_only", "reflowed_with_source_image")
     ]
-    snapshots = snapshot_pages(prepared, pages)
+    snapshots = snapshot_pages(prepared, pages, progress)
     title = prepared.metadata.get("title", source.stem)
     return {
         "title": title,
         "metadata": prepared.metadata,
         "source": report["source"],
+        "analysis": report,
         "sections": [
             {
                 "title": title, "depth": section.depth, "pages": [section.first_page, section.last_page],
