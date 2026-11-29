@@ -6,8 +6,10 @@ from collections import Counter
 from pathlib import Path
 from xml.etree import ElementTree
 
+from .layout import profile_layout
 
-def inspect_pdf(source: Path, poppler_bin: Path | None = None) -> dict:
+
+def inspect_pdf(source: Path, poppler_bin: Path | None = None, *, include_layout: bool = False) -> dict:
     """Collect source evidence without modifying or rendering the PDF."""
     source = source.resolve(strict=True)
     if not source.is_file():
@@ -64,7 +66,7 @@ def inspect_pdf(source: Path, poppler_bin: Path | None = None) -> dict:
         raise ValueError("The Poppler page inventory does not match the PDF page count.")
 
     bookmarks = [entry for outline in document.findall("outline") for entry in outline_entries(outline)]
-    return {
+    report = {
         "schema_version": 1,
         "source": {"filename": source.name, "sha256": fingerprint},
         "extractor": {"name": "Poppler", "version": document.get("version")},
@@ -87,6 +89,9 @@ def inspect_pdf(source: Path, poppler_bin: Path | None = None) -> dict:
         ],
         "pages": pages,
     }
+    if include_layout:
+        report["layout"] = profile_layout(document, font_specs, bookmarks)
+    return report
 
 
 def run_poppler(directory: Path, program: str, *arguments: str) -> bytes:

@@ -28,6 +28,10 @@ python -m hermes inspect "books/Designing Data Intensive Applications.pdf" --pop
 
 The JSON report includes the source fingerprint, PDF metadata, page sizes, text coverage, text spans containing links, fonts, and bookmarks with their nesting depth. Page numbers are 1-based PDF file positions. A page without extracted text is a candidate for visual review. Page geometry and font sizes reflect the values reported by Poppler. Store local reports under `output/`.
 
+Add `--layout` to include a page layout profile. It lists font usage by page, repeating headers and footers, headings matched to bookmarks, and possible captions. Coordinates use PDF points in Poppler's page coordinate space, with the origin at the top left. A text box is given as `[left, top, right, bottom]`.
+
+The layout profile compares margin text and page-number sequences across multiple pages. It measures body-text shifts against pages of the same size and parity to account for alternating margins. Treat each result as evidence for review. Headings that do not match a single extracted span can require manual review, caption labels can also occur in prose, and graphical crop marks do not appear in this text-based profile.
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.
