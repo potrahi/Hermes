@@ -24,6 +24,7 @@ body { line-height: 1.45 }
 h1, h2, h3, h4, h5, h6 { line-height: 1.2 }
 figure { margin: 1.25em 0 }
 figure img { display: block; max-width: 100%; height: auto }
+.equation { overflow-x: auto }
 figcaption, caption, .caption { font-size: .9em; text-align: left; font-style: italic }
 .table-scroll { overflow-x: auto; margin: 1.25em 0 }
 table { border-collapse: collapse; line-height: 1.35 }
@@ -46,7 +47,7 @@ def write_epub(preview, destination):
     chapter = "chapter.xhtml"
     images = {
         block["id"]: (f'images/{block["id"]}.png', base64.b64decode(block["asset"]["image_base64"], validate=True))
-        for block in preview["blocks"] if block["kind"] == "figure"
+        for block in preview["blocks"] if block["kind"] in ("figure", "equation")
     }
     blocks = render_blocks(preview["blocks"], image_sources={block: path for block, (path, _) in images.items()})
     content = xhtml_document(chapter_title, language, f"<main>\n{blocks}\n</main>")
@@ -57,7 +58,10 @@ def write_epub(preview, destination):
 
     start, end = preview["page_range"]
     identifier = epub_identifier(preview["source"]["sha256"], f"{start}:{end}")
-    package = render_package(title, language, identifier, metadata, [chapter], [path for path, _ in images.values()])
+    mathml = {chapter} if any("mathml" in block.get("asset", {}) for block in preview["blocks"]) else set()
+    package = render_package(
+        title, language, identifier, metadata, [chapter], [path for path, _ in images.values()], mathml=mathml,
+    )
     resources = {"nav.xhtml": navigation, chapter: content}
     resources.update(path_and_data for path_and_data in images.values())
     write_archive(destination, package, resources)
@@ -132,7 +136,7 @@ def ordered_list(items):
     return "<ol>" + "".join(links) + "</ol>"
 
 
-def render_package(title, language, identifier, metadata, chapters, image_paths, *, cover=None, supplements=()):
+def render_package(title, language, identifier, metadata, chapters, image_paths, *, cover=None, supplements=(), mathml=()):
     package = ET.Element("package", {
         "xmlns": "http://www.idpf.org/2007/opf", "version": "3.0", "unique-identifier": "publication-id",
     })
@@ -160,7 +164,10 @@ def render_package(title, language, identifier, metadata, chapters, image_paths,
     spine = ET.SubElement(package, "spine")
     for path in [*chapters, *supplements]:
         item_id = Path(path).stem
-        ET.SubElement(manifest, "item", {"id": item_id, "href": path, "media-type": "application/xhtml+xml"})
+        item = {"id": item_id, "href": path, "media-type": "application/xhtml+xml"}
+        if path in mathml:
+            item["properties"] = "mathml"
+        ET.SubElement(manifest, "item", item)
         itemref = {"idref": item_id}
         if path in supplements:
             itemref["linear"] = "no"
@@ -212,16 +219,19 @@ def write_book_epub(book, destination):
     }
     images = {f"images/source-{page:04}.png": contents for page, contents in book["snapshots"].items()}
     toc = [(0, "Cover", "cover.xhtml")]
+    mathml = set()
     for path, section in sections:
         figures = {}
         depth = section["depth"]
         page = section["pages"][0]
         toc.append((depth, section["title"], f"{path}#pdf-page-{page}"))
         for block in section["blocks"]:
-            if block["kind"] == "figure":
+            if block["kind"] in ("figure", "equation"):
                 filename = f'images/{block["id"]}.png'
                 figures[block["id"]] = filename
                 images[filename] = base64.b64decode(block["asset"]["image_base64"], validate=True)
+                if "mathml" in block["asset"]:
+                    mathml.add(path)
             if block["kind"] == "heading" and block["level"] > 1:
                 text = "".join(run.text for run in block["runs"])
                 toc.append((depth + block["level"] - 1, text, f'{path}#{block["id"]}'))
@@ -252,6 +262,7 @@ def write_book_epub(book, destination):
     identifier = epub_identifier(book["source"]["sha256"], "complete")
     chapter_paths = ["cover.xhtml", *(path for path, _ in sections)]
     package = render_package(
-        title, language, identifier, book["metadata"], chapter_paths, list(images), cover=cover, supplements=supplements
+        title, language, identifier, book["metadata"], chapter_paths, list(images),
+        cover=cover, supplements=supplements, mathml=mathml,
     )
     write_archive(destination, package, resources)

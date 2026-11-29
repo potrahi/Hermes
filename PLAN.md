@@ -19,7 +19,8 @@ Hermes will turn technical PDFs into reflowable EPUB 3.3 books for Apple Books. 
 | Done | 12a. Diagnose local failures | Windows startup instructions, actionable dependency and port errors, server log, and downloadable conversion diagnostics | Verify a missing Poppler directory, a busy port, and a failed conversion with a downloadable worker log. |
 | Done | 13a. Control two-column reading order | Fingerprinted page bands, optional right-to-left column order, and reported layout conflicts | Verify column order on a mixed-layout PDF and compare complete conversions for both benchmark books. |
 | Done | 13b. Recover text from scanned pages | Fingerprinted page selection, local Tesseract OCR, confidence data, and original-page fallback | Verified a scan-only PDF and a mixed PDF with real OCR. The browser conversion applied the profile and served the review report. Native text, unreadable scans, and scans with a missing language model were preserved. |
-| Next | 13c. Preserve equations for review | Equation crops with descriptions and reviewed MathML where available | Check symbols, grouping, indices, and reading order against the source. |
+| Done | 13c. Preserve equations for review | Profile-defined display equations, PNG crops with descriptions, optional Presentation MathML, and browser crop revision | Compared grouping, indices, captions, and nearby prose with a source PDF. EPUBCheck passed full, sample, and first-page exports. A browser API revision preserved the MathML and refreshed the fallback image. |
+| Next | 14. Verify the complete reading experience in Apple Books | Device checks for full-book navigation, text resizing, code copy, tables, source pages, and equations | Open representative EPUBs on an iPhone, record the results, and fix any rendering or navigation issues. |
 
 ## Benchmark pages
 

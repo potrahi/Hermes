@@ -82,7 +82,8 @@ def main():
             if arguments.format == "review":
                 report = {
                     key: report[key]
-                    for key in ("source", "page_range", "pages_without_text", "review_report", "reading_order", "ocr")
+                    for key in ("source", "page_range", "pages_without_text", "review_report", "reading_order",
+                                "ocr", "equations")
                     if key in report
                 }
             else:

@@ -74,6 +74,8 @@ async function loadFigure() {
     reviewSource.src = `${base}/source/${item.page}`;
     reviewSource.alt = `Original PDF page ${item.page}`;
     byId("source-figure-caption").textContent = `Source PDF · page ${item.page}`;
+    const equation = item.kind === "equation";
+    byId("converted-crop-caption").textContent = equation && item.asset ? "Equation crop in EPUB" : "Current EPUB";
     if (item.asset) {
       reviewRendered.src = `${base}/crop/${item.asset}`;
       reviewRendered.alt = item.description;
@@ -87,7 +89,8 @@ async function loadFigure() {
     cropDescription.value = item.description;
     byId("review-comparison").hidden = false;
     setCrop(item.bbox_pt);
-    showMessage("review-message", item.asset ? "" : "Draw a crop to add this figure to the next EPUB.");
+    showMessage("review-message", equation ? "Edit MathML in the book profile." :
+      item.asset ? "" : "Draw a crop to add this image to the next EPUB.");
   } catch (error) {
     if (requestId === loading) showMessage("review-error", error.message);
   }
@@ -111,7 +114,7 @@ byId("open-review").addEventListener("click", async () => {
     )));
     reviewForm.hidden = !items.length;
     if (items.length) await loadFigure();
-    else showMessage("review-message", "This conversion has no detected figure or table captions to review.");
+    else showMessage("review-message", "This conversion has no crops or detected captions to review.");
   } catch (error) {
     if (requestId === loading) showMessage("review-message", error.message);
   }

@@ -111,9 +111,9 @@ Startup and server errors are recorded in `output/web-jobs/server.log` by defaul
 
 Hermes saves uploads and job history in `output/web-jobs/` by default. After a server restart, use **Retry conversion** to restart an interrupted job from its saved PDF. A PDF that matches a profile fingerprint uses that profile automatically. The server looks for profile JSON files in `benchmarks/profiles/` by default. Set `--jobs-dir`, `--profiles-dir`, or `--port` to use other local settings.
 
-### Review figures in the browser
+### Review crops in the browser
 
-Open a completed conversion and select **Review figures**. Choose a detected figure or table caption. Hermes shows the source PDF page beside the current EPUB image or reconstructed page text. Draw the rectangle around the source figure or edit its four bounds in PDF points, then enter an image description and select **Save and rebuild EPUB**.
+Open a completed conversion and select **Review crops**. Choose a detected figure or table caption, or an equation already registered in the book profile. Hermes shows the source PDF page beside the crop stored in the EPUB or reconstructed page text. Draw a rectangle around the content or edit its four bounds in PDF points, then enter a description and select **Save and rebuild EPUB**.
 
 Hermes saves an editable, fingerprinted profile in `output/web-jobs/book-profiles/` and starts a revision from the original upload. The previous conversion remains in the history with its downloads. Matching uploads use the saved profile automatically. The crop editor also lets you preserve an unreviewed table as an image. Existing structured table grids can be edited in the profile JSON.
 
@@ -151,6 +151,25 @@ Add an `ocr` field to the book's fingerprinted profile. Use 1-based PDF page num
 Use the profile with `--profile` for CLI preview or export. For browser conversions, put the profile in the server's `--profiles-dir` before uploading, or edit the saved fingerprinted profile for that PDF in `output/web-jobs/book-profiles/` if one already exists. Start a new conversion to apply the change.
 
 Hermes reads the selected pages locally and skips pages with native text or reviewed crops. Recovered paragraphs are searchable and reflow with the book. They are flagged for review and linked to the original page in a full EPUB. When OCR yields no usable text, the engine is missing, or a language model fails to load, Hermes retains the page image. The review JSON reports a result per selected page, source bounds for recovered paragraphs, and OCR confidence where available. Confidence measures the recognizer's estimate. Verify technical notation and formatting against the original.
+
+### Preserve displayed equations
+
+Add a region with `"kind": "equation"` to the book's fingerprinted profile. Use the source's 1-based PDF page number and a rectangle in PDF points from the top left. Use a short, unique caption on that page and describe the expression, including its grouping and indices. The caption appears below the equation. Leave any duplicate printed label outside the crop when possible.
+
+```json
+{
+  "kind": "equation",
+  "page": 42,
+  "bbox_pt": [110, 240, 320, 294],
+  "caption": "Equation 3.1",
+  "description": "x sub i squared divided by two",
+  "mathml": "<math><mfrac><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mn>2</mn></mfrac></math>"
+}
+```
+
+Omit `mathml` to preserve the equation as a PNG with the description as alternate text. Include it only after checking the symbols and their order against the PDF. Hermes supports a subset of Presentation MathML that covers ordinary tokens, grouped expressions, fractions, indices, roots, under and over scripts, and matrices. It embeds the crop and description as MathML fallbacks and marks the corresponding chapter in the EPUB manifest. [EPUB 3.3](https://www.w3.org/TR/epub-33/#sec-xhtml-mathml) · [Apple Books accessibility guidance](https://help.apple.com/itc/booksassetguide/en.lproj/itcc20886c20.html)
+
+Use this method for equations on their own line. Select the entire expression. A crop that cuts through an extracted text span produces an error so you can adjust it before export. Formula recognition and conversion of inline expressions are outside this workflow. The review report lists the source boxes, descriptions, and export format. Use **Review crops** to update the rectangle or description after conversion, and edit the profile JSON to update the MathML.
 
 ## Conversion workflow
 

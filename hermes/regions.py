@@ -5,6 +5,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 
+from .equations import presentation_mathml
 from .inspection import poppler_directory, run_poppler
 from .layout import normalized_heading, read_spans
 from .links import block_link_labels
@@ -19,6 +20,8 @@ class Region:
     columns: tuple[float, ...] = ()
     rows: tuple[float, ...] = ()
     row_headers: bool = False
+    kind: str = "figure"
+    mathml: str | None = None
 
 
 def read_regions(path, report):
@@ -47,10 +50,10 @@ def parse_regions(items, report):
         kind = item.get("kind")
         if kind == "table" and len(cols) >= 3 and len(rows) >= 3:
             box = (cols[0], rows[0], cols[-1], rows[-1])
-        elif kind == "figure" and not cols and not rows:
+        elif kind in ("figure", "equation") and not cols and not rows:
             box = coordinates(item.get("bbox_pt"))
         else:
-            raise ValueError(f"Region {index} needs a table grid or a figure box.")
+            raise ValueError(f"Region {index} needs a table grid, a figure box, or an equation box.")
         if (len(box) != 4 or not 0 <= box[0] < box[2] <= geometry["width_pt"]
                 or not 0 <= box[1] < box[3] <= geometry["height_pt"]):
             raise ValueError(f"Region {index} lies outside the PDF page or is empty.")
@@ -65,7 +68,15 @@ def parse_regions(items, report):
         row_headers = item.get("row_headers", False)
         if type(row_headers) is not bool:
             raise ValueError(f"Region {index} row_headers must be true or false.")
-        result[page].append(Region(box, caption.strip(), description.strip(), cols, rows, row_headers))
+        mathml = None
+        if "mathml" in item:
+            if kind != "equation":
+                raise ValueError(f"Region {index} must be an equation to include MathML.")
+            try:
+                mathml = presentation_mathml(item["mathml"])
+            except ValueError as error:
+                raise ValueError(f"Region {index} on PDF page {page}: {error}") from error
+        result[page].append(Region(box, caption.strip(), description.strip(), cols, rows, row_headers, kind, mathml))
     return result
 
 
@@ -85,6 +96,20 @@ def contains_center(box, span):
     x = span.left + span.width / 2
     y = span.top + span.height / 2
     return box[0] <= x < box[2] and box[1] <= y < box[3]
+
+
+def check_equation_bounds(box, spans, page):
+    left, top, right, bottom = box
+    tolerance = 0.5
+    inner = (left + tolerance, top + tolerance, right - tolerance, bottom - tolerance)
+    for span in spans:
+        span_box = (span.left, span.top, span.left + span.width, span.top + span.height)
+        if intersects(inner, span_box) and (
+            span_box[0] < left - tolerance or span_box[1] < top - tolerance
+            or span_box[2] > right + tolerance or span_box[3] > bottom + tolerance
+        ):
+            raise ValueError(f"An equation crop on PDF page {page} cuts through an extracted text span. "
+                             "Adjust the crop to cover the full displayed equation.")
 
 
 def recover_table(spans, region):
@@ -143,6 +168,14 @@ def render_crop(source, page, box, directory):
 def build_region(region, source, page, fonts, directory):
     number = int(page.attrib["number"])
     data = {"caption_label": region.caption, "description": region.description}
+    if region.kind == "equation":
+        check_equation_bounds(region.box, read_spans(page, fonts), number)
+        data["image_base64"] = render_crop(source, number, region.box, directory)
+        if region.mathml:
+            data["mathml"] = region.mathml
+        else:
+            data["fallback_reason"] = "equation_preserved_as_image"
+        return "equation", data
     if region.columns:
         table, reason = recover_table(read_spans(page, fonts), region)
         if table is not None:

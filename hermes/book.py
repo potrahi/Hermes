@@ -2,6 +2,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
+from .equations import equation_report
 from .inspection import render_pdf_page
 from .links import resolve_links
 from .ocr import SOURCE_IMAGE_STATES, recover_page
@@ -115,6 +116,12 @@ def page_inventory(prepared, blocks, sections):
     represented = {region["page"] for block in blocks for region in block["source_regions"]}
     missing.update(set(inventory) - represented)
     missing.discard(1)
+    for block in blocks:
+        if block["kind"] == "equation":
+            page = block["source_regions"][0]["page"]
+            if page in missing:
+                inventory[page].update(status="reflowed_with_source_image", fallback_reason="equation_on_image_page")
+                missing.discard(page)
     for result in report.get("ocr", []):
         page, status = result["page"], result["status"]
         if status not in SOURCE_IMAGE_STATES:
@@ -164,9 +171,9 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
     prepared = prepare_source(source, poppler_bin, region_file, profile_file)
     report = prepared.report
     total = report["page_count"]
-    include_first_page = False
+    include_first_page = any(region.kind == "equation" for region in prepared.regions.get(1, ()))
     if prepared.profile.ocr and 1 in prepared.profile.ocr.pages:
-        include_first_page = 1 in report["pages_without_text"] and 1 not in prepared.regions
+        include_first_page |= 1 in report["pages_without_text"] and 1 not in prepared.regions
         if not include_first_page:
             recover_page(prepared, 1)
     sections = book_sections(report["bookmarks"], total, include_first_page=include_first_page)
@@ -179,6 +186,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
         heading_issues.extend(issues)
 
     blocks = [block for _, _, section_blocks in manuscripts for block in section_blocks]
+    equations = equation_report(blocks)
     links = resolve_links(blocks, {number: page_anchor(number) for number in range(1, total + 1)})
     manuscripts = [(section, title, attach_captions(blocks)) for section, title, blocks in manuscripts]
     blocks = [block for _, _, section_blocks in manuscripts for block in section_blocks]
@@ -208,6 +216,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
             "schema_version": 1, "source": report["source"], "page_count": total,
             "pages_without_text": report["pages_without_text"], "pages": list(inventory.values()),
             **{key: report[key] for key in ("reading_order", "ocr") if key in report},
+            **({"equations": equations} if equations else {}),
             "link_summary": links,
             "review_report": review_report(blocks, prepared.profile, 1, total, heading_issues),
         },

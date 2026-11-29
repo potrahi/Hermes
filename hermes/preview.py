@@ -6,6 +6,7 @@ from pathlib import Path
 from xml.etree.ElementTree import Element
 
 from .columns import ColumnFlow
+from .equations import equation_report, render_mathml
 from .inspection import inspect_document, render_pdf_page
 from .layout import normalized_heading
 from .links import FOOTNOTE_MARKER, resolve_links
@@ -135,6 +136,7 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None, pro
     links = resolve_links(blocks)
     if prepared.regions:
         blocks = attach_captions(blocks)
+    equations = equation_report(blocks)
     return {
         "schema_version": 1,
         "source": report["source"],
@@ -144,6 +146,7 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None, pro
         "coordinate_origin": "top_left",
         "pages_without_text": [page for page in report["pages_without_text"] if start <= page <= end],
         **{key: report[key] for key in ("reading_order", "ocr") if key in report},
+        **({"equations": equations} if equations else {}),
         "link_summary": links,
         "review_report": review_report(blocks, prepared.profile, start, end, heading_issues),
         "blocks": blocks,
@@ -414,6 +417,16 @@ def render_blocks(blocks, *, image_sources=None, link_target=None):
         attributes = f'id="{block["id"]}" data-pdf-pages="{pages}"'
         if block["review_flags"]:
             attributes += f' data-review="{",".join(block["review_flags"])}"'
+        if block["kind"] == "equation":
+            asset = block["asset"]
+            source = image_sources[block["id"]] if epub else f'data:image/png;base64,{asset["image_base64"]}'
+            if "mathml" in asset:
+                expression = render_mathml(asset["mathml"], asset["description"], source)
+            else:
+                expression = (f'<img src="{escape(source, quote=True)}"'
+                              f' alt="{escape(asset["description"], quote=True)}" />')
+            label = escape(asset["caption_label"])
+            return f'<figure {attributes} class="equation">{expression}<figcaption>{label}</figcaption></figure>'
         if block["kind"] in ("figure", "table"):
             caption = block.get("caption")
             asset = block["asset"]
@@ -494,6 +507,7 @@ def render_preview(preview):
   .caption {{ font-size: .9em; font-style: italic }}
   figure {{ margin: 1.5rem 0 }}
   figure img {{ display: block; max-width: 100%; height: auto }}
+  .equation {{ overflow-x: auto }}
   figcaption, caption {{ font-size: .9em; text-align: left; font-style: italic }}
   .table-scroll {{ overflow-x: auto; margin: 1.5rem 0 }}
   table {{ border-collapse: collapse; min-width: 100%; line-height: 1.35 }}

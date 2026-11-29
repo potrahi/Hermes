@@ -45,11 +45,12 @@ def review_items(analysis, profile, epub_path):
         page, caption = region["page"], region["caption"]
         key = region_key(page, caption)
         registered.add(key)
-        if region["kind"] == "figure":
+        if region["kind"] in ("figure", "equation"):
             box = region["bbox_pt"]
             asset = f"p{page}-{round(box[0] * 100)}-{round(box[1] * 100)}"
             items[key] = {
-                "page": page, "caption": caption, "bbox_pt": box, "description": region["description"],
+                "page": page, "kind": region["kind"], "caption": caption,
+                "bbox_pt": box, "description": region["description"],
                 "asset": asset if f"EPUB/images/{asset}.png" in names else None,
             }
 
@@ -69,14 +70,14 @@ def review_items(analysis, profile, epub_path):
 
 def revised_profile(analysis, baseline, latest, candidates, changes):
     if not isinstance(changes, dict):
-        raise ValueError("Send a figure and its crop coordinates.")
+        raise ValueError("Send a review item and its crop coordinates.")
     page, caption = changes.get("page"), changes.get("caption")
     if type(page) is not int or not isinstance(caption, str):
-        raise ValueError("Choose a figure to update.")
+        raise ValueError("Choose a crop to update.")
     key = region_key(page, caption)
     selected = next((item for item in candidates if region_key(item["page"], item["caption"]) == key), None)
     if selected is None:
-        raise ValueError("This figure is unavailable for editing.")
+        raise ValueError("This crop is unavailable for editing.")
     description = changes.get("description")
     if not isinstance(description, str) or not description.strip() or len(description) > 1000:
         raise ValueError("Enter a short description of what the image shows.")
@@ -84,9 +85,10 @@ def revised_profile(analysis, baseline, latest, candidates, changes):
     old_regions = {region_key(item["page"], item["caption"]): item for item in baseline["regions"]}
     regions = {region_key(item["page"], item["caption"]): item for item in latest["regions"]}
     if regions.get(key) != old_regions.get(key):
-        raise ValueError("This figure changed in a newer conversion. Open that conversion to edit it.")
+        raise ValueError("This crop changed in a newer conversion. Open that conversion to edit it.")
     regions[key] = {
-        "page": page, "kind": "figure", "caption": selected["caption"],
+        **regions.get(key, {}),
+        "page": page, "kind": selected.get("kind", "figure"), "caption": selected["caption"],
         "bbox_pt": changes.get("bbox_pt"), "description": description.strip(),
     }
     profile = {**latest, "regions": list(regions.values())}

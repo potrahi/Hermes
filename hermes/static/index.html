@@ -47,19 +47,19 @@
             <a class="primary download" id="download-epub">Download EPUB</a>
             <a id="download-analysis">PDF analysis</a>
             <a id="download-review">Review report</a>
-            <button type="button" id="open-review" class="secondary">Review figures</button>
+            <button type="button" id="open-review" class="secondary">Review crops</button>
           </div>
         </div>
       </section>
     </div>
     <section class="card review-panel" id="figure-review" aria-labelledby="figure-review-heading" hidden>
       <div class="review-heading">
-        <h2 id="figure-review-heading" tabindex="-1">Review figures</h2>
+        <h2 id="figure-review-heading" tabindex="-1">Review crops</h2>
         <button type="button" id="close-review" class="secondary">Close review</button>
       </div>
       <p id="review-message" class="muted" role="status"></p>
       <form id="review-form" hidden>
-        <label for="review-item">Figure or table</label>
+        <label for="review-item">Figure, table, or equation</label>
         <select id="review-item"></select>
         <div class="review-comparison" id="review-comparison" hidden>
           <figure>
@@ -70,8 +70,8 @@
             </div>
           </figure>
           <figure>
-            <figcaption>Current EPUB</figcaption>
-            <img id="review-rendered" alt="Current EPUB figure" hidden>
+            <figcaption id="converted-crop-caption">Current EPUB</figcaption>
+            <img id="review-rendered" alt="Current EPUB crop" hidden>
             <pre id="review-text" class="converted-text" hidden></pre>
           </figure>
         </div>
