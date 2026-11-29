@@ -15,7 +15,7 @@ def block_link_labels(block):
     text = "".join(run.text for run in block["runs"])
     if block["kind"] == "heading":
         label = normalized_heading(text)
-        labels = {label}
+        labels = {label, *block.get("source_link_labels", ())}
         number = CHAPTER_LABEL.match(label)
         if block["level"] == 1 and number:
             labels.update((f"chapter {number[1]}", label[number.end():].strip()))

@@ -5,6 +5,7 @@ from itertools import groupby
 from .inspection import inspect_document
 from .layout import normalized_heading
 from .links import FOOTNOTE_MARKER, resolve_links
+from .profiles import apply_headings, load_profile, review_report
 from .prose import (
     CODE_CUE, LIST_MARKER, MONOSPACE, REFERENCE_MARKER, STOP, WORD, Line, Run, append_line, line_spacing,
     normalize_prose, page_rows, read_code_row, row_runs, strip_marker,
@@ -12,13 +13,17 @@ from .prose import (
 from .regions import attach_captions, build_region, contains_center, read_regions
 
 
-def build_preview(source, start, end, *, poppler_bin=None, region_file=None):
+def build_preview(source, start, end, *, poppler_bin=None, region_file=None, profile_file=None):
     if not 1 <= start <= end:
         raise ValueError("Page ranges must be 1-based and in ascending order.")
+    if region_file is not None and profile_file is not None:
+        raise ValueError("Use a book profile or a standalone region file.")
     report, document, fonts = inspect_document(source, poppler_bin, include_layout=True)
     if end > report["page_count"]:
         raise ValueError(f"The PDF has {report['page_count']} pages.")
-    regions = read_regions(region_file, report)
+    profile = load_profile(profile_file, report)
+    regions = read_regions(region_file, report) if region_file is not None else profile.regions
+    metadata = {**report["metadata"], **profile.metadata}
     layouts = report["layout"]["pages"]
     typical = report["layout"]["typical_body_font"]
     size = typical["size_pt"] if typical else 11
@@ -30,7 +35,7 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None):
     initial_headings = layouts[start - 1]["heading_candidates"]
     chapter = min(initial_headings, key=lambda entry: entry["bookmark_depth"], default=None)
     chapter_depth = chapter["bookmark_depth"] if chapter else 0
-    title = chapter["bookmark_title"] if chapter else report["metadata"].get("title", source.stem)
+    title = chapter["bookmark_title"] if chapter else metadata.get("title", source.stem)
     blocks = []
     for page in document.findall("page")[start - 1:end]:
         number = int(page.attrib["number"])
@@ -65,16 +70,24 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None):
                 block["kind"] = "review"
                 block["review_flags"] = ["monospace_content_needs_review"]
 
+    heading_issues = apply_headings(blocks, profile, start, end)
+    chapter_heading = next((block for block in blocks if block["kind"] == "heading" and block["level"] == 1), None)
+    if chapter_heading:
+        title = "".join(run.text for run in chapter_heading["runs"])
     links = resolve_links(blocks)
+    if regions:
+        blocks = attach_captions(blocks)
     return {
         "schema_version": 1,
         "source": report["source"],
         "page_range": [start, end],
         "title": title,
+        "metadata": metadata,
         "coordinate_origin": "top_left",
         "pages_without_text": [page for page in report["pages_without_text"] if start <= page <= end],
         "link_summary": links,
-        "blocks": attach_captions(blocks) if regions else blocks,
+        "review_report": review_report(blocks, profile, start, end, heading_issues),
+        "blocks": blocks,
     }
 
 
@@ -379,12 +392,16 @@ def render_preview(preview):
                 body.append(render_block(block, tag))
 
     title = escape(preview["title"])
+    metadata = preview.get("metadata", {})
+    language = escape(metadata.get("language", "en"), quote=True)
+    author = escape(metadata.get("author", ""), quote=True)
+    author_tag = f'<meta name="author" content="{author}">\n' if author else ""
     content = "\n".join(body)
     return f'''<!doctype html>
-<html lang="en">
+<html lang="{language}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title}</title>
+{author_tag}<title>{title}</title>
 <style>
   :root {{ color-scheme: light dark }}
   body {{ font: 1.1rem/1.55 Georgia, serif; max-width: 64ch; margin: 2rem auto; padding: 0 1.25rem }}

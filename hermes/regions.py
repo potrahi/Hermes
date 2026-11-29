@@ -27,11 +27,15 @@ def read_regions(path, report):
     spec = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(spec, dict) or spec.get("sha256") != report["source"]["sha256"]:
         raise ValueError("The region file fingerprint does not match this PDF.")
-    if not isinstance(spec.get("regions"), list):
+    return parse_regions(spec.get("regions"), report)
+
+
+def parse_regions(items, report):
+    if not isinstance(items, list):
         raise ValueError("The region file must contain a regions list.")
 
     result = defaultdict(list)
-    for index, item in enumerate(spec["regions"], 1):
+    for index, item in enumerate(items, 1):
         if not isinstance(item, dict):
             raise ValueError(f"Region {index} must be an object.")
         page = item.get("page")

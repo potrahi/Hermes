@@ -17,8 +17,10 @@ def main():
     preview = commands.add_parser("preview", help="Reconstruct prose from a PDF page range.")
     preview.add_argument("pdf", type=Path, help="Source PDF path.")
     preview.add_argument("--pages", nargs=2, type=int, required=True, metavar=("START", "END"))
-    preview.add_argument("--format", choices=("html", "json"), default="html")
-    preview.add_argument("--regions", type=Path, help="Use reviewed table grids and figure regions from a JSON file.")
+    preview.add_argument("--format", choices=("html", "json", "review"), default="html")
+    corrections = preview.add_mutually_exclusive_group()
+    corrections.add_argument("--regions", type=Path, help="Use reviewed table grids and figure regions from a JSON file.")
+    corrections.add_argument("--profile", type=Path, help="Apply a fingerprinted book profile from a JSON file.")
     for command in (inspect, preview):
         command.add_argument(
             "--poppler-bin", type=Path, help="Directory containing Poppler's pdftohtml and pdfinfo."
@@ -29,12 +31,18 @@ def main():
             report = inspect_pdf(arguments.pdf, arguments.poppler_bin, include_layout=arguments.layout)
         else:
             report = build_preview(
-                arguments.pdf, *arguments.pages, poppler_bin=arguments.poppler_bin, region_file=arguments.regions
+                arguments.pdf, *arguments.pages, poppler_bin=arguments.poppler_bin,
+                region_file=arguments.regions, profile_file=arguments.profile,
             )
             if arguments.format == "html":
                 sys.stdout.buffer.write(render_preview(report).encode("utf-8"))
                 return
-            report = serialize_preview(report)
+            if arguments.format == "review":
+                report = {
+                    key: report[key] for key in ("source", "page_range", "pages_without_text", "review_report")
+                }
+            else:
+                report = serialize_preview(report)
     except (OSError, ValueError, ParseError) as error:
         parser.exit(1, f"hermes: {error}\n")
     print(json.dumps(report, indent=2))

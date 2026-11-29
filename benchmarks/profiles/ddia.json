@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "sha256": "3480da3ae9a353067c574924e296bee55b63adfb4af43cbb852a98fdd91e0394",
+  "metadata": {
+    "language": "en"
+  },
+  "regions_file": "../regions/ddia.json",
+  "reviews": [
+    {
+      "block_id": "p163-7200-13330",
+      "flag": "ambiguous_line_end_hyphen",
+      "action": "accept",
+      "reason": "Keep the hyphen in the citation label Internet-Draft."
+    }
+  ]
+}

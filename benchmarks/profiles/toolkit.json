@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "sha256": "aa7a4d2ebbabdc88769b2fbf2c6b6fb64e617588a721c9da89d195c8d0972f1a",
+  "metadata": {
+    "author": "Ralph Kimball and Margy Ross",
+    "language": "en"
+  },
+  "headings": [
+    {
+      "block_id": "p105-26700-13578",
+      "expected_text": "3 Retail Sales",
+      "text": "Chapter 3. Retail Sales",
+      "level": 1
+    }
+  ],
+  "regions_file": "../regions/toolkit.json",
+  "reviews": [
+    {
+      "block_id": "p108-13800-37453",
+      "flag": "ambiguous_line_end_hyphen",
+      "action": "accept",
+      "reason": "Keep the compound path-of-least-resistance as printed."
+    },
+    {
+      "block_id": "p141-16850-43810",
+      "flag": "ambiguous_line_end_hyphen",
+      "action": "defer",
+      "reason": "The discretionary hyphen in whopping still needs a text correction."
+    }
+  ]
+}

@@ -53,6 +53,16 @@ python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --p
 
 Hermes preserves the source caption and its link target. A table with unreadable cells or text that crosses a grid boundary is preserved as a PNG crop and flagged in the JSON report. The HTML embeds crops so the preview can be opened as a single file. Regions for a new PDF edition must be checked against that edition's fingerprint and coordinates.
 
+### Reuse book corrections
+
+Pass `--profile` to apply a version 1 JSON book profile for a specific PDF fingerprint. The [Toolkit profile](benchmarks/profiles/toolkit.json) shows all four parts. `metadata` overrides book fields. `headings` targets a block ID from the JSON preview and can change the heading text, level, or both. Add `expected_text` to catch a heading that has changed since review. Define crop bounds inline in `regions` or reference a standalone `regions_file` relative to the profile. `reviews` records a decision for a particular block ID and review flag.
+
+```powershell
+python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --profile benchmarks/profiles/toolkit.json --format review --poppler-bin "C:\Program Files\Calibre2\app\bin" > output/toolkit-review.json
+```
+
+A review decision uses `accept` to record a verified result or `defer` to keep an issue open with a reason. The compact review output includes source page numbers and bounding boxes, accepted decisions, unresolved links, and corrections that could not be applied. Corrections for pages outside the selected range are skipped. The heading's original label remains available for resolving links after a rename.
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.
