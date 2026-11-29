@@ -24,3 +24,5 @@ Page numbers are 1-based PDF file positions.
 
 - Designing Data-Intensive Applications, Chapter 4, pages 133–166. Part II starts on PDF page 167. Inspect the code and diagram on pages 138–139. Use page 113 as an additional test for the comparison table and footnote.
 - The Data Warehouse Toolkit, 3rd Edition, Chapter 3, pages 105–146. Inspect the date table and retail schema on pages 117 and 131.
+
+The [additional PDF benchmarks](BENCHMARKS.md) record the baseline on two new books and the pages to revisit as coverage expands.
