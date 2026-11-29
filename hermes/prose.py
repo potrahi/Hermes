@@ -1,6 +1,6 @@
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import median
 
 from .layout import Span, source_span
@@ -12,6 +12,10 @@ WORD = re.compile(r"[^\W\d_]+(?:[-‐][^\W\d_]+)*")
 LIST_MARKER = re.compile(r"^(?:([•▪■●])\s*|(\d+)\.\s+)")
 REFERENCE_MARKER = re.compile(r"^\[\d+\]\s+")
 MONOSPACE = re.compile(r"mono|lettergothic|courier", re.I)
+CODE_CUE = re.compile(
+    r"""(?im)^\s*(?:[{}]\s*$|\$\s+\S|>>>\s+|(?:select\s|create\s+\w|import\s+|from\s+\S+\s+import\s))"""
+    r"""|[{};]|["'][^"'\n]+["']\s*:|\b\w+\s*=(?!=)\s*\S"""
+)
 STOP = re.compile(r"""[.!?][”’"'\])]*$""")
 
 
@@ -19,6 +23,9 @@ STOP = re.compile(r"""[.!?][”’"'\])]*$""")
 class Run:
     text: str
     styles: tuple[str, ...] = ()
+    source_href: str | None = None
+    href: str | None = None
+    anchor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -36,6 +43,8 @@ class Line:
     kind: str
     level: int | None = None
     marker: str | None = None
+    code_pitch: float | None = None
+    flow_left: float | None = None
 
     @property
     def text(self):
@@ -52,16 +61,18 @@ def normalize_prose(text):
     )
 
 
-def fragment_runs(element, styles=()):
+def fragment_runs(element, styles=(), href=None):
     style = {"b": "strong", "i": "em"}.get(element.tag)
     if style and style not in styles:
         styles += (style,)
+    if element.tag == "a":
+        href = element.get("href")
     if element.text:
-        yield Run(element.text, styles)
+        yield Run(element.text, styles, source_href=href)
     for child in element:
-        yield from fragment_runs(child, styles)
+        yield from fragment_runs(child, styles, href)
         if child.tail:
-            yield Run(child.tail, styles)
+            yield Run(child.tail, styles, source_href=href)
 
 
 def page_rows(page, fonts, layout, body_size):
@@ -73,7 +84,8 @@ def page_rows(page, fonts, layout, body_size):
             continue
         span = source_span(element, fonts, text)
         if tuple(span.evidence()["bbox_pt"]) not in margin_boxes:
-            fragments.append(Fragment(span, tuple(fragment_runs(element))))
+            styles = ("code",) if span.font and MONOSPACE.search(span.font[0]) else ()
+            fragments.append(Fragment(span, tuple(fragment_runs(element, styles))))
 
     # Drop caps overlap the following lines, so pair them with the first line
     # that starts beside them before grouping the remaining text by baseline.
@@ -86,7 +98,7 @@ def page_rows(page, fonts, layout, body_size):
                 item for item in fragments
                 if item.span.text[0].islower() and item.span.font
                 and item.span.font[1] <= body_size * 1.15
-                and 0 <= item.span.top - span.top < span.height
+                and -0.05 <= item.span.top - span.top < span.height
                 and abs(item.span.left - span.left - span.width) <= body_size * 0.65
             ]
             if following:
@@ -115,7 +127,37 @@ def page_rows(page, fonts, layout, body_size):
             anchors.append(anchor)
         rows[-1].append(fragment)
         rows[-1].extend(attached.get(id(fragment), []))
-    return [sorted(row, key=lambda item: item.span.left) for row in rows]
+    return [sorted(without_duplicate_bullets(row), key=lambda item: item.span.left) for row in rows]
+
+
+def without_duplicate_bullets(row):
+    for fragment in row:
+        span = fragment.span
+        if span.text in ("•", "▪", "■", "●") and any(
+            other.span.text.startswith(span.text + " ")
+            and abs(other.span.left - span.left) < 0.5
+            and abs(other.span.top - span.top) < 0.5
+            for other in row
+        ):
+            continue
+        yield fragment
+
+
+def read_code_row(row):
+    if not all(fragment.span.font and MONOSPACE.search(fragment.span.font[0]) for fragment in row):
+        return None
+    segments = [(fragment.span, "".join(run.text for run in fragment.runs)) for fragment in row]
+    pitches = [span.width / len(text) for span, text in segments if span.width > 0]
+    if not pitches:
+        return None
+    pitch = median(pitches)
+    cells = []
+    for span, text in segments:
+        left = round((span.left - segments[0][0].left) / pitch)
+        if left > len(cells):
+            cells.extend(" " * (left - len(cells)))
+        cells.extend(text)
+    return "".join(cells).rstrip(), pitch
 
 
 def row_runs(row, body_size, raw=False):
@@ -130,9 +172,9 @@ def row_runs(row, body_size, raw=False):
             )
             if not raw and (drop_cap or (gap < -body_size * 0.3 and span.text[0].islower())):
                 if runs:
-                    runs[-1] = Run(runs[-1].text.rstrip(), runs[-1].styles)
+                    runs[-1] = replace(runs[-1], text=runs[-1].text.rstrip())
                 first, *rest = fragment.runs
-                part = (Run(first.text.lstrip(), first.styles), *rest)
+                part = (replace(first, text=first.text.lstrip()), *rest)
             else:
                 part = fragment.runs
                 if gap > body_size * 0.15 and not (
@@ -148,18 +190,19 @@ def row_runs(row, body_size, raw=False):
 
     cleaned = []
     for run in runs:
-        text = run.text if raw else re.sub(r"\s+", " ", normalize_prose(run.text))
+        text = run.text if raw or "code" in run.styles else re.sub(r"\s+", " ", normalize_prose(run.text))
         if cleaned and cleaned[-1].text.endswith(" ") and not raw:
             text = text.lstrip()
         if text:
-            cleaned.append(Run(text, run.styles))
+            styles = tuple(style for style in run.styles if style != "code") if raw else run.styles
+            cleaned.append(replace(run, text=text, styles=styles))
     return trim_runs(cleaned)
 
 
 def trim_runs(runs):
     if runs:
-        runs[0] = Run(runs[0].text.lstrip(), runs[0].styles)
-        runs[-1] = Run(runs[-1].text.rstrip(), runs[-1].styles)
+        runs[0] = replace(runs[0], text=runs[0].text.lstrip())
+        runs[-1] = replace(runs[-1], text=runs[-1].text.rstrip())
     return tuple(run for run in runs if run.text)
 
 
@@ -169,7 +212,7 @@ def strip_marker(runs, length):
         if length >= len(run.text):
             length -= len(run.text)
         else:
-            remaining.append(Run(run.text[length:], run.styles))
+            remaining.append(replace(run, text=run.text[length:]))
             length = 0
     return trim_runs(remaining)
 
@@ -186,7 +229,7 @@ def append_line(runs, next_runs, words):
     tail = re.search(r"([^\W\d_]+)([-‐\u00ad])$", previous)
     head = re.match(r"[^\W\d_]+", following)
     uncertain = False
-    if tail and head:
+    if tail and head and "code" not in runs[-1].styles and "code" not in next_runs[0].styles:
         prefix, character = tail.groups()
         left, right = prefix.casefold(), head[0].casefold()
         joined, hyphenated = left + right, f"{left}-{right}"
@@ -194,7 +237,7 @@ def append_line(runs, next_runs, words):
             hyphenated not in words and (joined in words or character == "‐")
         ):
             last = runs[-1]
-            runs[-1] = Run(last.text[:-1], last.styles)
+            runs[-1] = replace(last, text=last.text[:-1])
         elif hyphenated not in words:
             uncertain = True
     elif not previous.endswith("/") or not following[:1].isupper():

@@ -1,12 +1,13 @@
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from html import escape
 from itertools import groupby
 
 from .inspection import inspect_document
 from .layout import normalized_heading
+from .links import FOOTNOTE_MARKER, resolve_links
 from .prose import (
-    LIST_MARKER, MONOSPACE, REFERENCE_MARKER, STOP, WORD, Line, Run, append_line, line_spacing,
-    normalize_prose, page_rows, row_runs, strip_marker,
+    CODE_CUE, LIST_MARKER, MONOSPACE, REFERENCE_MARKER, STOP, WORD, Line, Run, append_line, line_spacing,
+    normalize_prose, page_rows, read_code_row, row_runs, strip_marker,
 )
 
 
@@ -33,8 +34,24 @@ def build_preview(source, start, end, *, poppler_bin=None):
         number = int(page.attrib["number"])
         layout = layouts[number - 1]
         rows = page_rows(page, fonts, layout, size)
-        lines = classify_rows(rows, number, layout, typical, size, chapter_depth, chapter if number == start else None)
+        lines = list(classify_rows(
+            rows, number, float(page.attrib["height"]), layout, typical, size, chapter_depth,
+            chapter if number == start else None,
+        ))
+        if number == start and chapter is None:
+            opening = visual_chapter_opener(lines, page, size)
+            if opening:
+                lines = opening
+                title = lines[0].text
         assemble_blocks(blocks, lines, layout, size, words)
+
+    for block in blocks:
+        if block["kind"] == "code":
+            formatted = format_code_block(block.pop("code_lines"))
+            block["runs"] = [Run(formatted)]
+            if not CODE_CUE.search(formatted):
+                block["kind"] = "review"
+                block["review_flags"] = ["monospace_content_needs_review"]
 
     return {
         "schema_version": 1,
@@ -43,11 +60,12 @@ def build_preview(source, start, end, *, poppler_bin=None):
         "title": title,
         "coordinate_origin": "top_left",
         "pages_without_text": [page for page in report["pages_without_text"] if start <= page <= end],
+        "link_summary": resolve_links(blocks),
         "blocks": blocks,
     }
 
 
-def classify_rows(rows, number, layout, typical, size, chapter_depth, chapter):
+def classify_rows(rows, number, height, layout, typical, size, chapter_depth, chapter):
     matched = {tuple(item["bbox_pt"]): item for item in layout["heading_candidates"]}
     captions = {
         tuple(item["bbox_pt"]) for item in layout["caption_candidates"]
@@ -64,6 +82,7 @@ def classify_rows(rows, number, layout, typical, size, chapter_depth, chapter):
             (span.top for span in spans if span.font and abs(span.font[1] - size) <= 1),
             default=bbox[1],
         )
+        flow_left = next((span.left for span in spans if span.font and abs(span.font[1] - size) <= 1), bbox[0])
         # The numbered ornament on a chapter opener is captured in the bookmark
         # title. Its size and distance from the title distinguish it from prose.
         if chapter and len(spans) == 1 and is_chapter_ornament(spans[0], chapter, size):
@@ -81,8 +100,16 @@ def classify_rows(rows, number, layout, typical, size, chapter_depth, chapter):
             continue
         caption = boxes[0] in captions
         marker = LIST_MARKER.match(text)
+        footnote = FOOTNOTE_MARKER.match(text)
+        code = read_code_row(row)
         if caption:
             yield Line(number, bbox, flow_top, runs, "caption")
+        elif code:
+            yield Line(number, bbox, flow_top, (Run(code[0]),), "code", code_pitch=code[1])
+        elif footnote and flow_top >= height * 0.55 and all(
+            span.font and span.font[1] <= size - 2 for span in spans
+        ):
+            yield Line(number, bbox, flow_top, runs, "footnote", marker=footnote[1])
         elif is_technical_row(spans, size):
             yield Line(number, bbox, flow_top, row_runs(row, size, raw=True), "review")
         elif marker:
@@ -93,7 +120,33 @@ def classify_rows(rows, number, layout, typical, size, chapter_depth, chapter):
         elif len(spans) == 1 and fallback_heading(spans[0], text, typical, size):
             yield Line(number, bbox, flow_top, runs, "heading", level=3)
         else:
-            yield Line(number, bbox, flow_top, runs, "paragraph")
+            yield Line(number, bbox, flow_top, runs, "paragraph", flow_left=flow_left)
+
+
+def visual_chapter_opener(lines, source_page, size):
+    if len(lines) < 2 or not lines[0].text.isdecimal() or lines[1].kind != "heading":
+        return None
+    if lines[0].bbox[1] > float(source_page.attrib["height"]) * 0.2:
+        return None
+    if not any("".join("".join(span.itertext()).split()).casefold() == "chapter"
+               for span in source_page.findall("text")):
+        return None
+
+    title_lines = [lines[1]]
+    for line in lines[2:]:
+        previous = title_lines[-1]
+        if (line.kind != "heading" or abs(line.bbox[0] - previous.bbox[0]) > size * 0.3
+                or line.flow_top - previous.flow_top > (previous.bbox[3] - previous.bbox[1]) * 1.4):
+            break
+        title_lines.append(line)
+
+    title = f"Chapter {lines[0].text}. " + " ".join(line.text for line in title_lines)
+    title_box = (
+        title_lines[0].bbox[0], title_lines[0].bbox[1],
+        max(line.bbox[2] for line in title_lines), title_lines[-1].bbox[3],
+    )
+    heading = replace(title_lines[0], bbox=title_box, level=1, runs=(Run(title),))
+    return [heading, *lines[1 + len(title_lines):]]
 
 
 def is_chapter_ornament(span, chapter, size):
@@ -137,7 +190,9 @@ def assemble_blocks(blocks, lines, layout, size, words):
         current = blocks[-1] if blocks else None
         can_continue = current and same_block(current, previous, line, spacing, size, body_bounds)
         if can_continue:
-            if current["kind"] == "review":
+            if current["kind"] == "code":
+                current["code_lines"].append(line)
+            elif current["kind"] == "review":
                 current["runs"].append(Run("\n"))
                 current["runs"].extend(line.runs)
             elif append_line(current["runs"], line.runs, words):
@@ -156,6 +211,8 @@ def assemble_blocks(blocks, lines, layout, size, words):
                 block["level"] = line.level
             if line.marker:
                 block["marker"] = line.marker
+            if line.kind == "code":
+                block["code_lines"] = [line]
             add_region(block["source_regions"], line)
             blocks.append(block)
         previous = line
@@ -172,6 +229,10 @@ def same_block(block, previous, line, spacing, size, body_bounds):
         return aligns and not STOP.search(ending) and not ending.endswith((":", ";"))
 
     gap = line.flow_top - previous.flow_top
+    if kind == "code":
+        return line.kind == "code" and 0 < gap <= max(previous.bbox[3] - previous.bbox[1], size) * 2.25
+    if kind == "footnote":
+        return line.kind == "review" and gap <= spacing * 1.1 and abs(line.bbox[0] - previous.bbox[0]) <= size
     if kind == "review":
         return line.kind == "review" and gap <= size * 2.3
     if kind == "caption":
@@ -185,9 +246,10 @@ def same_block(block, previous, line, spacing, size, body_bounds):
         if len(regions) > 1:
             return line.bbox[0] >= previous.bbox[0] - size * 0.35
         return line.bbox[0] >= regions[0]["bbox_pt"][0] + size * 0.35
-    return line.bbox[0] - previous.bbox[0] < size * 0.72 or (
-        previous.bbox[1] < previous.flow_top - size * 0.5 and not STOP.search(previous.text)
-    )
+    # In a drop-cap paragraph the first body line can begin to the right
+    # of the bounding box that includes the large initial.
+    previous_left = previous.flow_left if previous.flow_left is not None else previous.bbox[0]
+    return line.bbox[0] - previous_left < size * 0.72
 
 
 def add_region(regions, line):
@@ -199,10 +261,27 @@ def add_region(regions, line):
     box[:] = min(box[0], left), min(box[1], top), max(box[2], right), max(box[3], bottom)
 
 
+def format_code_block(lines):
+    left = min(line.bbox[0] for line in lines)
+    result = []
+    previous = None
+    for line in lines:
+        if previous and line.flow_top - previous.flow_top > (previous.bbox[3] - previous.bbox[1]) * 1.85:
+            result.append("")
+        indent = round((line.bbox[0] - left) / line.code_pitch)
+        result.append(" " * indent + line.text)
+        previous = line
+    return "\n".join(result)
+
+
 def serialize_preview(preview):
     return {
         **preview,
-        "blocks": [{**block, "runs": [asdict(run) for run in block["runs"]]} for block in preview["blocks"]],
+        "blocks": [
+            {**block, "runs": [{key: value for key, value in asdict(run).items() if value is not None}
+                               for run in block["runs"]]}
+            for block in preview["blocks"]
+        ],
     }
 
 
@@ -214,6 +293,9 @@ def render_preview(preview):
             text = escape(run.text)
             for style in reversed(run.styles):
                 text = f"<{style}>{text}</{style}>"
+            if run.href:
+                anchor = f' id="{run.anchor}" role="doc-noteref"' if run.anchor else ""
+                text = f'<a href="{escape(run.href, quote=True)}"{anchor}>{text}</a>'
             contents.append(text)
         text = "".join(contents)
         attributes = f'id="{block["id"]}" data-pdf-pages="{pages}"'
@@ -221,6 +303,14 @@ def render_preview(preview):
             attributes += f' value="{int(block["marker"])}"'
         if tag == "details":
             return f"<details {attributes}><summary>Technical material · PDF {pages}</summary><pre>{text}</pre></details>"
+        if block["kind"] == "code":
+            return f"<pre {attributes}><code>{text}</code></pre>"
+        if block["kind"] == "footnote":
+            backlinks = " ".join(
+                f'<a role="doc-backlink" href="#{anchor}" aria-label="Back to reference">↩</a>'
+                for anchor in block.get("backlinks", ())
+            )
+            return f'<aside {attributes} role="doc-footnote"><p>{text} {backlinks}</p></aside>'
         if block["kind"] == "caption":
             attributes += ' class="caption"'
         if block["review_flags"]:

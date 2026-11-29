@@ -39,7 +39,9 @@ python -m hermes preview "books/Designing Data Intensive Applications.pdf" --pag
 python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --poppler-bin "C:\Program Files\Calibre2\app\bin" > output/toolkit-chapter-3.html
 ```
 
-Both ends of the page range are inclusive. Open the HTML in a browser. Use `--format json` to get the same blocks and their PDF coordinates, including both source regions when a paragraph crosses a page break. The preview retains headings, lists, emphasis, and inline superscripts. It collapses unresolved technical material in the HTML and flags uncertain line-end hyphens in the JSON. Exact code layout, linked notes, diagrams, and structured tables are upcoming milestones.
+Both ends of the page range are inclusive. Open the HTML in a browser. Use `--format json` to get the same blocks and their PDF coordinates, including both source regions when a paragraph crosses a page break. The preview retains headings, lists, emphasis, inline superscripts, and recognized monospace code. It collapses unresolved diagrams, tables, and other technical material in the HTML and flags uncertain line-end hyphens in the JSON.
+
+Links to sections and captions require a matching PDF destination and a recoverable target within the preview range. Matched footnotes link back to their markers. The JSON keeps the source target and reports unresolved linked text fragments, including destinations outside the range. Code indentation is recovered from glyph spacing and can vary with the PDF's font and encoding.
 
 ## Conversion workflow
 
