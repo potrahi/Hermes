@@ -109,9 +109,16 @@ def page_inventory(prepared, blocks, sections):
     for entry in report.get("reading_order", []):
         if entry["status"] == "needs_review":
             fallback[entry["page"]] = "column_boundaries_need_review"
-    for entry in report.get("automatic_crops", {}).get("items", []):
+    automatic = report.get("automatic_crops", {})
+    for entry in automatic.get("items", []):
         reason = "automatic_figure_crop" if entry["status"] == "applied" else "figure_crop_needs_review"
         fallback.setdefault(entry["page"], reason)
+    for entry in automatic.get("discovery", {}).get("pages", []):
+        if "figure_caption" not in entry["signals"] and any(
+            "pdf_image" in candidate["sources"] or candidate.get("model_confidence", 0) >= 0.75
+            for candidate in entry["candidates"]
+        ):
+            fallback.setdefault(entry["page"], "unmatched_illustration")
 
     for page, reason in fallback.items():
         if page != 1:

@@ -86,6 +86,21 @@ def score_page(blocks, reference, outcomes):
     return rows, [block["asset"]["caption_label"] for block in figures.values()], counts
 
 
+def score_discovery(candidates, expected):
+    pairs = []
+    for candidate_index, candidate in enumerate(candidates):
+        for reference_index, reference in enumerate(expected):
+            iou, coverage = overlap(candidate["bbox_pt"], reference["bbox_pt"])
+            if iou >= 0.40 and coverage >= 0.60:
+                pairs.append((iou, candidate_index, reference_index))
+    found, matched = set(), set()
+    for _, candidate_index, reference_index in sorted(pairs, reverse=True):
+        if candidate_index not in matched and reference_index not in found:
+            found.add(reference_index)
+            matched.add(candidate_index)
+    return {"found": len(found), "missing": len(expected) - len(found), "extra": len(candidates) - len(matched)}
+
+
 def score_book(book, split, books_dir, poppler_bin, detector, use_profile):
     cases = [page for page in book["pages"] if split == "all" or page["split"] == split]
     if not cases:
@@ -106,12 +121,17 @@ def score_book(book, split, books_dir, poppler_bin, detector, use_profile):
 
     results = []
     total = Counter()
+    discovery = {entry["page"]: entry for entry in automatic.get("discovery", {}).get("pages", [])}
     for case in cases:
         page = case["page"]
         _, blocks, _ = reconstruct_preview(prepared, page, page, section_title="Benchmark")
         outcomes = {entry["caption"]: entry for entry in automatic["items"] if entry["page"] == page}
         figures, extras, counts = score_page(attach_captions(blocks), case, outcomes)
-        results.append({"book": book["id"], "page": page, "split": case["split"], "figures": figures, "extras": extras})
+        evidence = discovery.get(page, {"signals": [], "candidates": []})
+        results.append({
+            "book": book["id"], "page": page, "split": case["split"], "figures": figures, "extras": extras,
+            "discovery": {**evidence, "counts": score_discovery(evidence["candidates"], case["figures"])},
+        })
         total.update(counts)
     return results, total
 
@@ -130,13 +150,17 @@ def main():
         for mode in ("unprofiled", "with_profiles"):
             cases = []
             counts = Counter()
+            discovery_counts = Counter()
             for book in reference["books"]:
                 results, summary = score_book(
                     book, args.split, args.books_dir, args.poppler_bin, detector, mode == "with_profiles",
                 )
                 cases.extend(results)
                 counts.update(summary)
-            runs[mode] = {"pages": len(cases), "counts": dict(counts), "cases": cases}
+                for result in results:
+                    discovery_counts.update(result["discovery"]["counts"])
+            runs[mode] = {"pages": len(cases), "counts": dict(counts),
+                          "discovery_counts": dict(discovery_counts), "cases": cases}
     except (OSError, ValueError) as error:
         parser.exit(1, f"figure crop benchmark: {error}\n")
     print(json.dumps({"split": args.split, "runs": runs}, indent=2))

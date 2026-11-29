@@ -6,6 +6,7 @@ from collections import Counter
 from dataclasses import dataclass
 from threading import Lock
 
+from .figure_discovery import document_geometry, figure_candidates
 from .inspection import render_pdf_page
 from .layout import CAPTION_PREFIX, normalized_heading, read_spans
 from .regions import Region, intersects
@@ -135,27 +136,59 @@ def caption_description(label, caption):
 
 def add_automatic_crops(prepared, detector, progress):
     report = prepared.report
+    layouts = [layout for layout in report["layout"]["pages"] if layout["page"] != 1]
+    progress("Reading PDF image and drawing geometry", 7)
+    native_errors = []
+    try:
+        native, native_errors = document_geometry(
+            prepared.source, [(layout["page"], report["pages"][layout["page"] - 1]) for layout in layouts],
+        )
+    except (ImportError, OSError, ValueError, RuntimeError) as failure:
+        native = {}
+        native_errors = [{"message": str(failure)[:1000]}]
+        LOGGER.warning("Figure discovery is using visual evidence only: %s", failure)
+
     targets = []
-    for layout in report["layout"]["pages"]:
+    for layout in layouts:
         number = layout["page"]
-        if number == 1:
-            continue
         saved = {normalized_heading(region.caption) for region in prepared.regions.get(number, ())}
         captions = [(label, entry) for label, entry in figure_captions(layout) if normalized_heading(label) not in saved]
+        geometry = report["pages"][number - 1]
+        images, drawings, raster_page = native.get(number, ([], [], False))
+        signals = []
         if captions:
-            targets.append((layout, captions))
+            signals.append("figure_caption")
+        if images:
+            signals.append("pdf_image")
+        if drawings:
+            signals.append("pdf_drawing")
+        if raster_page or not geometry.get("text_span_count", 1):
+            signals.append("scan_or_graphic_page")
+        if not signals and number not in native:
+            signals.append("native_geometry_unavailable")
+        if signals:
+            targets.append((layout, captions, geometry, images, drawings, signals))
     outcomes = []
+    discovered = []
     error = None
-    for index, (layout, captions) in enumerate(targets, 1):
+    model_pages = 0
+    for index, (layout, captions, geometry, images, drawings, signals) in enumerate(targets, 1):
         page = layout["page"]
         progress(f"Finding figures ({index}/{len(targets)})", 8 + index * 6 // len(targets))
-        geometry = report["pages"][page - 1]
-        try:
-            detections = detector.detect(prepared.source, page, geometry, prepared.poppler_bin)
-        except (OSError, ValueError) as failure:
-            error = str(failure)[:1000]
-            LOGGER.warning("Automatic figure crops stopped: %s", error)
-            break
+        detections = []
+        if error is None:
+            try:
+                detections = detector.detect(prepared.source, page, geometry, prepared.poppler_bin)
+                model_pages += 1
+            except (OSError, ValueError) as failure:
+                error = str(failure)[:1000]
+                LOGGER.warning("Visual figure detection stopped: %s", error)
+        discovered.append({
+            "page": page, "signals": signals,
+            "candidates": figure_candidates(images, drawings, detections, geometry),
+        })
+        if not captions:
+            continue
         caption_boxes = [caption_box(entry) for entry in layout["caption_candidates"]
                          if not entry["possible_inline_reference"]]
         proposals = [(label, entry, *choose_crop(detections, entry, geometry, caption_boxes))
@@ -163,6 +196,8 @@ def add_automatic_crops(prepared, detector, progress):
         spans = [span.evidence()["bbox_pt"] for span in read_spans(prepared.pages[page - 1], prepared.fonts)]
         for label, caption, match, reason in proposals:
             result = {"page": page, "caption": label, "status": "needs_review"}
+            if error:
+                reason = "model_unavailable"
             if match:
                 box = match.box
                 description = caption_description(label, caption)
@@ -182,6 +217,13 @@ def add_automatic_crops(prepared, detector, progress):
             if reason:
                 result["reason"] = reason
             outcomes.append(result)
-    report["automatic_crops"] = {"model": MODEL_NAME, "items": outcomes, "target_pages": len(targets)}
+    report["automatic_crops"] = {
+        "model": MODEL_NAME, "items": outcomes, "target_pages": len(targets),
+        "discovery": {
+            "pages_examined": len(layouts), "model_pages": model_pages, "pages": discovered,
+        },
+    }
+    if native_errors:
+        report["automatic_crops"]["discovery"]["native_errors"] = native_errors
     if error:
         report["automatic_crops"]["error"] = error

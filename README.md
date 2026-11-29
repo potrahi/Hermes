@@ -179,9 +179,11 @@ On Windows, run `./scripts/install-crop-model.ps1` from PowerShell in the projec
 .venv/Scripts/python.exe -m hermes serve --poppler-bin "C:\Program Files\Calibre2\app\bin" --crop-model models/PP-DocLayout-S
 ```
 
-Upload a PDF as usual. Hermes uses detected figure captions to select pages for local inference, matches each caption to a nearby illustration, and renders accepted crops from the source PDF. Reviewed profile regions take priority. The EPUB still includes the original page for each automatically applied crop, and the **Review report** lists accepted crops and cases the detector skipped. The engine can finish conversion with source-page fallback if the detector fails. The source PDF and the page images stay on the computer.
+Upload a PDF as usual. Hermes inspects PDF image objects and groups nearby drawing paths, then runs PP-DocLayout-S on pages with likely artwork, a figure caption, or scan content. It combines near-duplicate candidates and filters outer-margin decorations. The **Review report** records these candidates under `automatic_crops.discovery`, with source coordinates and the evidence that produced each one. The source PDF and the page images stay on the computer.
 
-Open a conversion and select **Review crops → Suggest crop** to preview a proposed rectangle for a figure with a detected caption. Adjust the rectangle or description and click **Save and rebuild EPUB** to store a reviewed correction. For a noninteractive CLI conversion use `export --full --crop-model models/PP-DocLayout-S` with the usual arguments. The automatic pass currently covers captioned illustrations detected on the same page.
+Hermes applies a crop when it can safely match a detected caption to a nearby illustration. Reviewed profile regions take priority. The EPUB keeps the original page for automatically applied crops and for unmatched illustrations with a native image or a high-confidence model detection. Full scan pages without reflowed text retain their page image. The engine can finish conversion with source-page fallback if the detector fails.
+
+Open a conversion and select **Review crops → Suggest crop** to preview a proposed rectangle for a figure with a detected caption. Adjust the rectangle or description and click **Save and rebuild EPUB** to store a reviewed correction. For a noninteractive CLI conversion use `export --full --crop-model models/PP-DocLayout-S` with the usual arguments. Discovery now includes artwork without recognized captions. Insertion of an individual crop still requires a caption match.
 
 ## Conversion workflow
 

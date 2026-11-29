@@ -1,10 +1,11 @@
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from xml.etree.ElementTree import fromstring
 
 from hermes.crop_detection import Detection, add_automatic_crops, choose_crop
+from hermes.figure_discovery import drawing_groups, figure_candidates, page_frame, pdf_box
 from hermes.regions import Region
 
 
@@ -25,7 +26,8 @@ class CropDetectionTests(unittest.TestCase):
         self.assertEqual(choose_crop([central, different], CAPTION, PAGE, boxes),
                          (None, "ambiguous_detection"))
 
-    def test_auto_crop_preserves_existing_regions_and_reports_unsafe_boxes(self):
+    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False)}, []))
+    def test_auto_crop_preserves_existing_regions_and_reports_unsafe_boxes(self, geometry):
         original = Region((50, 50, 90, 76), "Figure 1-2", "Reviewed.")
         page = fromstring('<page number="2"><text left="240" top="90" width="130"'
                           ' height="12">Nearby paragraph</text></page>')
@@ -49,3 +51,42 @@ class CropDetectionTests(unittest.TestCase):
         [item] = source.report["automatic_crops"]["items"]
         self.assertEqual((item["status"], item["description"]), ("applied", "A star schema."))
         self.assertEqual(source.regions[2][0], original)
+
+    @patch("hermes.crop_detection.document_geometry")
+    def test_discovery_runs_on_unlabelled_art_and_skips_text_only_pages(self, geometry):
+        box = (60, 65, 250, 175)
+        geometry.return_value = ({2: ([box], [], False), 3: ([], [], False)}, [])
+        detector = Mock()
+        detector.detect.return_value = [Detection((62, 67, 249, 173), .87)]
+        source = SimpleNamespace(
+            source=Path("book.pdf"), poppler_bin=None, regions={},
+            report={"pages": [PAGE, PAGE, PAGE], "layout": {"pages": [
+                {"page": page, "caption_candidates": []} for page in (1, 2, 3)
+            ]}},
+        )
+        add_automatic_crops(source, detector, Mock())
+        detector.detect.assert_called_once_with(source.source, 2, PAGE, None)
+        result = source.report["automatic_crops"]
+        self.assertEqual(result["items"], [])
+        self.assertEqual(result["discovery"]["pages"][0]["candidates"], [{
+            "bbox_pt": box, "sources": ["pdf_image", "layout_model"], "model_confidence": .87,
+        }])
+        self.assertEqual(source.regions, {})
+
+    def test_drawings_group_locally_and_page_furniture_is_filtered(self):
+        paths = [(60, 90, 100, 115), (103, 95, 155, 112), (155, 90, 200, 115), (103, 114, 155, 133),
+                 (250, 290, 310, 323)]
+        self.assertEqual(list(drawing_groups(paths)), [((60, 90, 200, 133), 4), ((250, 290, 310, 323), 1)])
+        self.assertEqual(figure_candidates([(220, 8, 400, 210)], [],
+                                          [Detection((330, 560, 398, 597), .98)], PAGE), [])
+
+    def test_native_bounds_use_rotated_media_coordinates_when_crop_box_is_smaller(self):
+        page = Mock()
+        page.get_mediabox.return_value = (20, 40, 440, 600)
+        page.get_bbox.return_value = (30, 60, 420, 580)
+        page.get_rotation.return_value = 90
+        geometry = {"width_pt": 560, "height_pt": 420}
+        frame, rotation = page_frame(page, geometry)
+        image = Mock(container=None)
+        image.get_bounds.return_value = (95, 295, 365, 430)
+        self.assertEqual(pdf_box(image, frame, rotation, geometry), (255, 75, 390, 345))

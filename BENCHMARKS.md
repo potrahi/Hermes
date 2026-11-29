@@ -54,4 +54,15 @@ The runner uses the production crop selection and page reconstruction on the sel
 | Without saved profiles | 3 / 13 | 2 / 11 | 19 | 0 |
 | With saved profiles | 5 / 13 | 2 / 11 | 17 | 0 |
 
-The initial unprofiled run missed 12 crops below the confidence threshold. Four had no unique match, one crossed extracted text, and the captionless control and Fundamentals page 312 never entered the caption-driven crop pass. The current pass only targets pages with detected figure captions, which limits the opportunity for false positives.
+The initial unprofiled run missed 12 crops below the confidence threshold. Four had no unique match, one crossed extracted text, and the captionless control and Fundamentals page 312 never entered the caption-driven crop pass. The pilot only targeted pages with detected figure captions, which limited the opportunity for false positives.
+
+### Candidate discovery after 15b
+
+The discovery pass counts a candidate when its intersection-over-union with a reference is at least 0.40 and it covers at least 60% of that reference. Each candidate can match one illustration. This measures discovery before the stricter crop and reading-order checks.
+
+| Split | Matched candidates | Missing | Extra | Inserted crops passing the strict check without profiles |
+| --- | ---: | ---: | ---: | ---: |
+| Development | 12 / 13 | 1 | 0 | 3 / 13 |
+| Holdout | 11 / 11 | 0 | 0 | 2 / 11 |
+
+The counts for discovery are the same with saved profiles. Hermes found the native raster without a caption and the artwork on Fundamentals page 312. The decorative chapter photograph on Inmon page 24 remained excluded. The paired reports under Toolkit Figure 3-13 remained unmatched. On a controlled full-page raster, the model found the center of the illustration but excluded its title and footer. The conversion kept the entire scanned page, and the web upload test preserved the original page for an unmatched native illustration. EPUBCheck passed both exports.
