@@ -9,10 +9,11 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import quote, unquote, urlsplit
 from zipfile import ZipFile
 
+from .crop_detection import CropDetector
 from .inspection import poppler_directory, poppler_executable
 from .jobs import ARTIFACTS, Jobs, attempt_directory, diagnostic_log, read_json
 from .profiles import BLOCK_ID
-from .web_review import converted_page_text, review_items, source_image
+from .web_review import converted_page_text, review_items, source_image, suggest_crop
 
 
 STATIC = Path(__file__).with_name("static")
@@ -31,10 +32,11 @@ class LocalServer(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         LOGGER.exception("Unhandled request error")
 
-    def __init__(self, port, jobs_dir, poppler_bin, profiles):
+    def __init__(self, port, jobs_dir, poppler_bin, profiles, crop_model=None):
+        self.crop_detector = CropDetector(crop_model) if crop_model else None
         super().__init__(("127.0.0.1", port), Handler)
         try:
-            self.jobs = Jobs(jobs_dir, poppler_bin, profiles)
+            self.jobs = Jobs(jobs_dir, poppler_bin, profiles, self.crop_detector.directory if self.crop_detector else None)
         except Exception:
             self.server_close()
             raise
@@ -105,7 +107,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not parts:
                 _, analysis, profile = jobs.review_context(job)
-                self.json_response({"items": review_items(analysis, profile, epub)})
+                self.json_response({"items": review_items(analysis, profile, epub),
+                                    "can_suggest_crop": self.server.crop_detector is not None})
                 return
             if len(parts) == 2:
                 action, value = parts
@@ -199,6 +202,21 @@ class Handler(BaseHTTPRequestHandler):
                 if job:
                     self.json_response(job, HTTPStatus.ACCEPTED)
                     return
+            if len(parts) == 5 and parts[:2] == ["api", "jobs"] and parts[3:] == ["review", "suggestion"]:
+                job = self.server.jobs.get(parts[2])
+                if job and job["status"] == "completed" and self.server.crop_detector:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if self.headers.get_content_type() != "application/json" or not 1 <= length <= 2048:
+                        raise ValueError("Send the figure label and PDF page number as JSON.")
+                    selection = json.loads(self.rfile.read(length))
+                    if not isinstance(selection, dict):
+                        raise ValueError("Choose a figure with a detected caption.")
+                    _, analysis, _ = self.server.jobs.review_context(job)
+                    self.json_response(suggest_crop(
+                        self.server.crop_detector, self.server.jobs.source_path(job), analysis,
+                        selection.get("page"), selection.get("caption"), self.server.jobs.poppler_bin,
+                    ))
+                    return
             if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "revisions":
                 job = self.server.jobs.get(parts[2])
                 if job:
@@ -219,7 +237,7 @@ class Handler(BaseHTTPRequestHandler):
         self.json_response({"error": "The requested resource was not found."}, HTTPStatus.NOT_FOUND)
 
 
-def serve(port, jobs_dir, poppler_bin, profiles):
+def serve(port, jobs_dir, poppler_bin, profiles, crop_model=None):
     jobs_dir = jobs_dir.resolve()
     log_path = jobs_dir / "server.log"
     try:
@@ -237,7 +255,7 @@ def serve(port, jobs_dir, poppler_bin, profiles):
         for program in ("pdfinfo", "pdftohtml", "pdftoppm"):
             poppler_executable(directory, program)
         try:
-            server = LocalServer(port, jobs_dir, directory, profiles)
+            server = LocalServer(port, jobs_dir, directory, profiles, crop_model)
         except OSError as error:
             if error.errno == errno.EADDRINUSE or getattr(error, "winerror", None) == 10048:
                 raise OSError(

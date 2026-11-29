@@ -26,3 +26,13 @@ Generated files live under `output/inmon-baseline-*`. Use this sample to track b
 - Fundamentals page 58 now reconstructs a five-item list with one marker per item. The preview resolves the annotated section link on page 68 to its heading on page 64.
 - Inmon page 24 now has a single chapter heading and its drop cap is joined to the opening paragraph. The sample still has no PDF link targets that Hermes can resolve. Its printed contents and dot-numbered captions remain inputs for broader navigation and figure recovery.
 - Courier text inside Inmon diagrams exposed a code false positive. Monospace rows require code-like syntax before the preview promotes them to copyable code. Other monospace content stays available for review.
+
+## PP-DocLayout-S figure crop pilot
+
+The Windows CPU pilot used 16 captioned figures. Compare 1-based PDF pages 139, 140, 141, and 145 in DDIA, pages 121, 131 (two figures), and 152 in Toolkit, pages 59, 60 (two figures), and 61 in Fundamentals, and pages 26, 30, 39, and 47 in Inmon.
+
+The detector proposed 13 rectangles. Five met the initial automatic confidence and geometry checks when assessed without profile overrides. The other eight proposals and three captions without a unique match require inspection. These counts describe the pilot sample, which also informed the initial confidence cutoff of 0.75.
+
+The two proposed crops with reviewed reference rectangles had intersection-over-union scores of 0.931 for DDIA Figure 4-1 and 0.961 for Toolkit Figure 3-12. The detector did not match Toolkit Figure 3-13, a pair of tabular reports. A DDIA proposal omitted a title above a diagram, and an Inmon proposal crossed adjacent text despite a high model score. Hermes keeps the original page accessible and respects existing reviewed regions.
+
+A full export of the 445-page Fundamentals PDF applied 32 crops and reported 78 captions for review. The complete file and the four-page browser sample both passed EPUBCheck 5.3.0 without errors or warnings.

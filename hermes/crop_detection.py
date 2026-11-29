@@ -1,0 +1,187 @@
+import io
+import logging
+import math
+import os
+from collections import Counter
+from dataclasses import dataclass
+from threading import Lock
+
+from .inspection import render_pdf_page
+from .layout import CAPTION_PREFIX, normalized_heading, read_spans
+from .regions import Region, intersects
+
+
+LOGGER = logging.getLogger(__name__)
+MODEL_NAME = "PP-DocLayout-S"
+MODEL_FILES = ("inference.json", "inference.pdiparams", "inference.yml")
+IMAGE_LABELS = {"figure", "image", "chart"}
+AUTO_CONFIDENCE = 0.75
+SUGGEST_CONFIDENCE = 0.40
+
+
+@dataclass(frozen=True)
+class Detection:
+    box: tuple[float, float, float, float]
+    score: float
+
+
+def check_model_dir(directory):
+    directory = directory.resolve()
+    if any(not (directory / name).is_file() for name in MODEL_FILES):
+        raise ValueError(f"PP-DocLayout-S model files are missing from {directory}. See the setup steps in the README.")
+    return directory
+
+
+class CropDetector:
+    def __init__(self, directory):
+        self.directory = check_model_dir(directory)
+        self.lock = Lock()
+        self.model = None
+
+    def detect(self, source, page, geometry, poppler_bin):
+        try:
+            import numpy as np
+            from PIL import Image
+        except ImportError as error:
+            raise ValueError("Install the optional PaddleOCR runtime in the Python environment running Hermes.") from error
+        data = render_pdf_page(source, page, poppler_bin, scale=1300)
+        try:
+            with Image.open(io.BytesIO(data)) as image:
+                width, height = image.size
+                pixels = np.asarray(image.convert("RGB"))[:, :, ::-1].copy()
+            with self.lock:
+                if self.model is None:
+                    os.environ.setdefault("PADDLE_PDX_CACHE_HOME", str(self.directory / ".paddlex-cache"))
+                    os.environ["PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK"] = "True"
+                    from paddleocr import LayoutDetection
+
+                    self.model = LayoutDetection(model_name=MODEL_NAME, model_dir=str(self.directory), device="cpu",
+                                                 cpu_threads=2, enable_mkldnn=False)
+                [result] = self.model.predict(pixels, batch_size=1, threshold=SUGGEST_CONFIDENCE)
+            scale = (geometry["width_pt"] / width, geometry["height_pt"] / height)
+            return [
+                Detection(tuple(round(float(value) * scale[index % 2], 2)
+                                for index, value in enumerate(item["coordinate"])), float(item["score"]))
+                for item in result["boxes"] if item["label"].lower() in IMAGE_LABELS
+            ]
+        except Exception as error:
+            raise ValueError(f"{MODEL_NAME} could not process PDF page {page}: {error}") from error
+
+
+def figure_captions(layout):
+    candidates = [
+        (f'Figure {entry["label"]}', entry)
+        for entry in layout["caption_candidates"]
+        if entry["type"] == "figure" and not entry["possible_inline_reference"]
+    ]
+    counts = Counter(normalized_heading(label) for label, _ in candidates)
+    return [(label, entry) for label, entry in candidates if counts[normalized_heading(label)] == 1]
+
+
+def caption_box(entry):
+    return entry.get("caption_bbox_pt", entry["bbox_pt"])
+
+
+def choose_crop(detections, caption, geometry, caption_boxes):
+    left, top, right, bottom = caption_box(caption)
+    candidates = []
+    for detection in detections:
+        x1, y1, x2, y2 = detection.box
+        if not math.isfinite(detection.score) or not (
+            0 <= x1 < x2 <= geometry["width_pt"] and 0 <= y1 < y2 <= geometry["height_pt"]
+        ):
+            continue
+        gap = max(0, top - y2, y1 - bottom)
+        shared_width = max(0, min(right, x2) - max(left, x1))
+        if (detection.score < SUGGEST_CONFIDENCE or gap > 75 or x2 - x1 < 20 or y2 - y1 < 14
+                or shared_width < 0.35 * min(right - left, x2 - x1)
+                or any(intersects(detection.box, box) for box in caption_boxes)):
+            continue
+        candidates.append((gap + 24 * (1 - detection.score), detection))
+    candidates.sort(key=lambda entry: entry[0])
+    if not candidates:
+        return None, "no_matching_detection"
+    rank, best = candidates[0]
+    if any(other_rank - rank < 9 and not similar_boxes(best.box, other.box)
+           for other_rank, other in candidates[1:]):
+        return None, "ambiguous_detection"
+    # A small margin prevents the detector's rounding from cutting the original artwork.
+    x1, y1, x2, y2 = best.box
+    box = (max(0, x1 - 2), max(0, y1 - 2), min(geometry["width_pt"], x2 + 2),
+           min(geometry["height_pt"], y2 + 2))
+    if any(intersects(box, caption_box) for caption_box in caption_boxes):
+        box = best.box
+    return Detection(box, best.score), None
+
+
+def similar_boxes(a, b):
+    overlap = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    return overlap >= 0.8 * max((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+
+
+def crosses_text(box, spans):
+    x1, y1, x2, y2 = box
+    inner = (x1 + 1, y1 + 1, x2 - 1, y2 - 1)
+    return any(intersects(inner, span) and (
+        span[0] < x1 - 1 or span[1] < y1 - 1 or span[2] > x2 + 1 or span[3] > y2 + 1
+    ) for span in spans)
+
+
+def caption_description(label, caption):
+    match = CAPTION_PREFIX.match(caption["text"])
+    content = caption.get("caption_text", caption["text"])[match.end():].strip() if match else ""
+    return (content or f"Illustration for {label}.")[:1000]
+
+
+def add_automatic_crops(prepared, detector, progress):
+    report = prepared.report
+    targets = []
+    for layout in report["layout"]["pages"]:
+        number = layout["page"]
+        if number == 1:
+            continue
+        saved = {normalized_heading(region.caption) for region in prepared.regions.get(number, ())}
+        captions = [(label, entry) for label, entry in figure_captions(layout) if normalized_heading(label) not in saved]
+        if captions:
+            targets.append((layout, captions))
+    outcomes = []
+    error = None
+    for index, (layout, captions) in enumerate(targets, 1):
+        page = layout["page"]
+        progress(f"Finding figures ({index}/{len(targets)})", 8 + index * 6 // len(targets))
+        geometry = report["pages"][page - 1]
+        try:
+            detections = detector.detect(prepared.source, page, geometry, prepared.poppler_bin)
+        except (OSError, ValueError) as failure:
+            error = str(failure)[:1000]
+            LOGGER.warning("Automatic figure crops stopped: %s", error)
+            break
+        caption_boxes = [caption_box(entry) for entry in layout["caption_candidates"]
+                         if not entry["possible_inline_reference"]]
+        proposals = [(label, entry, *choose_crop(detections, entry, geometry, caption_boxes))
+                     for label, entry in captions]
+        spans = [span.evidence()["bbox_pt"] for span in read_spans(prepared.pages[page - 1], prepared.fonts)]
+        for label, caption, match, reason in proposals:
+            result = {"page": page, "caption": label, "status": "needs_review"}
+            if match:
+                box = match.box
+                description = caption_description(label, caption)
+                result.update(bbox_pt=box, confidence=round(match.score, 3), description=description)
+                if match.score < AUTO_CONFIDENCE:
+                    reason = "low_confidence"
+                elif any(other is not None and intersects(box, other.box)
+                         for other_label, _, other, _ in proposals if other_label != label):
+                    reason = "shared_detection"
+                elif any(intersects(box, region.box) for region in prepared.regions.get(page, ())):
+                    reason = "overlaps_existing_crop"
+                elif crosses_text(box, spans):
+                    reason = "crosses_extracted_text"
+                else:
+                    prepared.regions.setdefault(page, []).append(Region(box, label, description))
+                    result["status"] = "applied"
+            if reason:
+                result["reason"] = reason
+            outcomes.append(result)
+    report["automatic_crops"] = {"model": MODEL_NAME, "items": outcomes, "target_pages": len(targets)}
+    if error:
+        report["automatic_crops"]["error"] = error

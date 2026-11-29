@@ -3,6 +3,7 @@ import re
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+from .crop_detection import caption_box, caption_description, choose_crop, figure_captions
 from .inspection import poppler_directory, run_poppler
 from .layout import normalized_heading
 from .regions import parse_regions
@@ -54,6 +55,10 @@ def review_items(analysis, profile, epub_path):
                 "asset": asset if f"EPUB/images/{asset}.png" in names else None,
             }
 
+    automatic = {
+        region_key(item["page"], item["caption"]): item
+        for item in analysis.get("automatic_crops", {}).get("items", [])
+    }
     for layout in analysis.get("layout", {}).get("pages", []):
         page = layout["page"]
         for candidate in layout["caption_candidates"]:
@@ -62,8 +67,14 @@ def review_items(analysis, profile, epub_path):
             caption = f'{candidate["type"].title()} {candidate["label"]}'
             key = region_key(page, caption)
             if key not in registered:
+                outcome = automatic.get(key, {})
+                box = outcome.get("bbox_pt") if outcome.get("status") == "applied" else None
+                asset = f"p{page}-{round(box[0] * 100)}-{round(box[1] * 100)}" if box else None
                 items.setdefault(key, {
-                    "page": page, "caption": caption, "bbox_pt": None, "description": "", "asset": None,
+                    "page": page, "kind": candidate["type"], "caption": caption, "bbox_pt": box,
+                    "description": outcome.get("description", "") if box else "",
+                    "asset": asset if asset and f"EPUB/images/{asset}.png" in names else None,
+                    "automatic": bool(box),
                 })
     return sorted(items.values(), key=lambda item: (item["page"], item["caption"]))
 
@@ -94,6 +105,27 @@ def revised_profile(analysis, baseline, latest, candidates, changes):
     profile = {**latest, "regions": list(regions.values())}
     parse_regions(profile["regions"], analysis)
     return profile
+
+
+def suggest_crop(detector, source, analysis, page, label, poppler_bin):
+    if type(page) is not int or not 1 <= page <= analysis["page_count"] or not isinstance(label, str):
+        raise ValueError("Choose a figure with a detected caption.")
+    layout = analysis["layout"]["pages"][page - 1]
+    captions = [(name, entry) for name, entry in figure_captions(layout)
+                if normalized_heading(name) == normalized_heading(label)]
+    if len(captions) != 1:
+        raise ValueError("This figure does not have a unique detected caption.")
+    name, caption = captions[0]
+    geometry = analysis["pages"][page - 1]
+    detections = detector.detect(source, page, geometry, poppler_bin)
+    boxes = [caption_box(entry) for entry in layout["caption_candidates"] if not entry["possible_inline_reference"]]
+    match, reason = choose_crop(detections, caption, geometry, boxes)
+    if match is None:
+        return {"suggestion": None, "reason": reason}
+    return {
+        "suggestion": {"bbox_pt": match.box, "confidence": round(match.score, 3),
+                       "description": caption_description(name, caption)},
+    }
 
 
 def source_image(source, page, directory):

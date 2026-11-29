@@ -78,12 +78,13 @@ def lock_directory(directory):
 
 
 class Jobs:
-    def __init__(self, directory, poppler_bin, profiles):
+    def __init__(self, directory, poppler_bin, profiles, crop_model=None):
         self.directory = directory.resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.directory_lock = lock_directory(self.directory)
         self.poppler_bin = poppler_bin
         self.profiles = profiles
+        self.crop_model = crop_model
         self.local_profiles = self.directory / "book-profiles"
         self.local_profiles.mkdir(exist_ok=True)
         self.queue = Queue()
@@ -253,6 +254,8 @@ class Jobs:
                     args.extend(("--profile", str(profile)))
                 if self.poppler_bin:
                     args.extend(("--poppler-bin", str(self.poppler_bin)))
+                if self.crop_model:
+                    args.extend(("--crop-model", str(self.crop_model)))
                 try:
                     attempt.mkdir()
                     with (attempt / "worker.log").open("wb") as log:

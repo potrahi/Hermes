@@ -5,6 +5,7 @@ from pathlib import Path
 from xml.etree.ElementTree import ParseError
 
 from .book import build_book
+from .crop_detection import CropDetector
 from .epub import write_book_epub, write_epub
 from .inspection import inspect_pdf
 from .preview import build_preview, render_preview, serialize_preview
@@ -29,6 +30,8 @@ def main():
     mode = export.add_mutually_exclusive_group(required=True)
     mode.add_argument("--pages", nargs=2, type=int, metavar=("START", "END"))
     mode.add_argument("--full", action="store_true", help="Export the complete PDF with chapter navigation.")
+    for command in (web, export):
+        command.add_argument("--crop-model", type=Path, help="Local PP-DocLayout-S directory for automatic figure crops.")
     for command in (preview, export):
         command.add_argument("pdf", type=Path, help="Source PDF path.")
         corrections = command.add_mutually_exclusive_group()
@@ -44,12 +47,15 @@ def main():
             from .web import serve
             if not 0 <= arguments.port <= 65535:
                 raise ValueError("The port must be between 0 and 65535.")
-            serve(arguments.port, arguments.jobs_dir, arguments.poppler_bin, arguments.profiles_dir.resolve())
+            serve(arguments.port, arguments.jobs_dir, arguments.poppler_bin, arguments.profiles_dir.resolve(),
+                  arguments.crop_model)
             return
         if arguments.command == "inspect":
             report = inspect_pdf(arguments.pdf, arguments.poppler_bin, include_layout=arguments.layout)
         else:
             if arguments.command == "export":
+                if arguments.crop_model and not arguments.full:
+                    raise ValueError("--crop-model is available with --full export.")
                 if arguments.output.resolve() == arguments.pdf.resolve():
                     raise ValueError("The EPUB destination must differ from the source PDF.")
                 if arguments.review_output and (
@@ -61,6 +67,7 @@ def main():
                     book = build_book(
                         arguments.pdf, poppler_bin=arguments.poppler_bin,
                         region_file=arguments.regions, profile_file=arguments.profile,
+                        crop_detector=CropDetector(arguments.crop_model) if arguments.crop_model else None,
                     )
                     write_book_epub(book, arguments.output)
                     if arguments.review_output:

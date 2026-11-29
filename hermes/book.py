@@ -2,6 +2,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
+from .crop_detection import add_automatic_crops
 from .equations import equation_report
 from .inspection import render_pdf_page
 from .links import resolve_links
@@ -108,6 +109,9 @@ def page_inventory(prepared, blocks, sections):
     for entry in report.get("reading_order", []):
         if entry["status"] == "needs_review":
             fallback[entry["page"]] = "column_boundaries_need_review"
+    for entry in report.get("automatic_crops", {}).get("items", []):
+        reason = "automatic_figure_crop" if entry["status"] == "applied" else "figure_crop_needs_review"
+        fallback.setdefault(entry["page"], reason)
 
     for page, reason in fallback.items():
         if page != 1:
@@ -164,11 +168,13 @@ def insert_page_markers(blocks, section, inventory):
     return result
 
 
-def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None, progress=None):
+def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None, progress=None, crop_detector=None):
     if progress is None:
         progress = lambda stage, percent: None
     progress("Analyzing PDF", 5)
     prepared = prepare_source(source, poppler_bin, region_file, profile_file)
+    if crop_detector is not None:
+        add_automatic_crops(prepared, crop_detector, progress)
     report = prepared.report
     total = report["page_count"]
     include_first_page = any(region.kind == "equation" for region in prepared.regions.get(1, ()))
@@ -215,7 +221,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
         "review": {
             "schema_version": 1, "source": report["source"], "page_count": total,
             "pages_without_text": report["pages_without_text"], "pages": list(inventory.values()),
-            **{key: report[key] for key in ("reading_order", "ocr") if key in report},
+            **{key: report[key] for key in ("reading_order", "ocr", "automatic_crops") if key in report},
             **({"equations": equations} if equations else {}),
             "link_summary": links,
             "review_report": review_report(blocks, prepared.profile, 1, total, heading_issues),

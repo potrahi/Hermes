@@ -6,7 +6,7 @@ from statistics import median
 
 
 CHAPTER_PREFIX = re.compile(r"^(?:chapter\s+\d+\b|\d+(?=\s+[^\W\d_]))\s*[.:-]?\s*", re.I)
-CAPTION_PREFIX = re.compile(r"^(figure|table|example)\s+((?:\d+|[ivxlcdm]+|[a-z])[.\-–]\d+)\s*[.:]", re.I)
+CAPTION_PREFIX = re.compile(r"^(figure|table|example)\s+((?:\d+|[ivxlcdm]+|[a-z])[.\-–]\d+)(?:\s*[.:]|$)", re.I)
 PAGE_NUMBER = re.compile(r"^(\d+)(?:\s*\|.*)?$|\|\s*(\d+)$")
 MIN_REPEATED_PAGES = 3
 EDGE_FRACTION = 0.14
@@ -188,10 +188,27 @@ def profile_layout(document, fonts, bookmarks):
         for span in body:
             match = CAPTION_PREFIX.match(span.text)
             if match:
-                captions.append({
+                entry = {
                     **span.evidence(), "type": match[1].lower(), "label": match[2],
                     "possible_inline_reference": span.font == typical_font,
-                })
+                }
+                if match.end() == len(span.text) and span.font:
+                    nearby = [
+                        other for other in body
+                        if other.font and abs(other.font[1] - span.font[1]) < 0.5 and abs(other.top - span.top) < 0.5
+                        and -0.5 <= other.left - span.left - span.width <= 2.5 * span.font[1]
+                        and not CAPTION_PREFIX.match(other.text)
+                    ]
+                    if nearby:
+                        continuation = min(nearby, key=lambda other: other.left)
+                        label_box = entry["bbox_pt"]
+                        text_box = continuation.evidence()["bbox_pt"]
+                        entry["caption_text"] = f"{span.text} {continuation.text}"
+                        entry["caption_bbox_pt"] = [
+                            label_box[0], min(label_box[1], text_box[1]), max(label_box[2], text_box[2]),
+                            max(label_box[3], text_box[3]),
+                        ]
+                captions.append(entry)
 
         flags = []
         if not spans:

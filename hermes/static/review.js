@@ -7,6 +7,7 @@ const reviewSource = byId("review-source");
 const reviewRendered = byId("review-rendered");
 const overlay = byId("crop-overlay");
 const cropDescription = byId("crop-description");
+const suggestCrop = byId("suggest-crop");
 const cropInputs = ["left", "top", "right", "bottom"].map((edge) => byId(`crop-${edge}`));
 const saveRevision = byId("save-revision");
 const pointer = { start: null };
@@ -15,6 +16,7 @@ let items = [];
 let geometry = null;
 let loading = 0;
 let saving = false;
+let modelAvailable = false;
 
 function closeReview() {
   reviewPanel.hidden = true;
@@ -62,6 +64,7 @@ async function loadFigure() {
   geometry = null;
   pointer.start = null;
   saveRevision.disabled = true;
+  suggestCrop.hidden = true;
   byId("review-comparison").hidden = true;
   showMessage("review-error", "");
   showMessage("review-message", `Loading PDF page ${item.page}…`);
@@ -89,8 +92,11 @@ async function loadFigure() {
     cropDescription.value = item.description;
     byId("review-comparison").hidden = false;
     setCrop(item.bbox_pt);
+    suggestCrop.hidden = !modelAvailable || item.kind !== "figure";
+    suggestCrop.disabled = false;
     showMessage("review-message", equation ? "Edit MathML in the book profile." :
-      item.asset ? "" : "Draw a crop to add this image to the next EPUB.");
+      item.automatic ? "Automatically cropped. Compare the edges with the source page." :
+        item.asset ? "" : "Draw a crop to add this image to the next EPUB.");
   } catch (error) {
     if (requestId === loading) showMessage("review-error", error.message);
   }
@@ -109,6 +115,7 @@ byId("open-review").addEventListener("click", async () => {
     const response = await request(`/api/jobs/${reviewJob}/review`);
     if (requestId !== loading) return;
     items = response.items;
+    modelAvailable = response.can_suggest_crop;
     reviewSelect.replaceChildren(...items.map((item, index) => new Option(
       `${item.caption} · page ${item.page}${item.bbox_pt ? "" : " · needs crop"}`, index,
     )));
@@ -123,6 +130,38 @@ byId("open-review").addEventListener("click", async () => {
 byId("close-review").addEventListener("click", () => {
   closeReview();
   byId("open-review").focus();
+});
+suggestCrop.addEventListener("click", async () => {
+  const item = items[Number(reviewSelect.value)];
+  if (!reviewJob || !item || !geometry || saving) return;
+  const requestId = loading;
+  const draft = JSON.stringify(cropValues());
+  suggestCrop.disabled = true;
+  showMessage("review-error", "");
+  showMessage("review-message", "Finding the figure locally…");
+  try {
+    const {suggestion} = await request(`/api/jobs/${reviewJob}/review/suggestion`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ page: item.page, caption: item.caption }),
+    });
+    if (requestId !== loading || saving) return;
+    if (JSON.stringify(cropValues()) !== draft) {
+      showMessage("review-message", "Your crop was kept.");
+    } else if (suggestion) {
+      if (!cropDescription.value.trim()) cropDescription.value = suggestion.description;
+      setCrop(suggestion.bbox_pt);
+      showMessage("review-message", "Check the suggested edges against the original page before saving.");
+    } else {
+      showMessage("review-message", "No clear match for this caption. Draw the crop on the source page.");
+    }
+  } catch (error) {
+    if (requestId === loading) {
+      showMessage("review-message", "");
+      showMessage("review-error", error.message);
+    }
+  } finally {
+    if (requestId === loading) suggestCrop.disabled = false;
+  }
 });
 document.addEventListener("hermes:selection", (event) => {
   if (reviewJob && reviewJob !== event.detail) closeReview();

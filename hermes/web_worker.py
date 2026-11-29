@@ -3,6 +3,7 @@ import hashlib
 from pathlib import Path
 
 from .book import build_book
+from .crop_detection import CropDetector
 from .epub import write_book_epub
 from .jobs import write_json
 from .web_review import editable_profile
@@ -17,6 +18,7 @@ def main():
     parser.add_argument("--poppler-bin", type=Path)
     parser.add_argument("--local-profiles", required=True, type=Path)
     parser.add_argument("--profile", type=Path)
+    parser.add_argument("--crop-model", type=Path)
     args = parser.parse_args()
 
     def progress(stage, percent):
@@ -29,7 +31,10 @@ def main():
         selected = args.profile or (local if local.is_file() else None)
         profile = args.attempt / "profile.json"
         write_json(profile, editable_profile(fingerprint, args.profiles, selected))
-        book = build_book(args.source, poppler_bin=args.poppler_bin, profile_file=profile, progress=progress)
+        book = build_book(
+            args.source, poppler_bin=args.poppler_bin, profile_file=profile, progress=progress,
+            crop_detector=CropDetector(args.crop_model) if args.crop_model else None,
+        )
         book["source"]["filename"] = args.filename
         if "title" not in book["metadata"]:
             book["title"] = Path(args.filename).stem

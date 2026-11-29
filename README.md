@@ -171,6 +171,18 @@ Omit `mathml` to preserve the equation as a PNG with the description as alternat
 
 Use this method for equations on their own line. Select the entire expression. A crop that cuts through an extracted text span produces an error so you can adjust it before export. Formula recognition and conversion of inline expressions are outside this workflow. The review report lists the source boxes, descriptions, and export format. Use **Review crops** to update the rectangle or description after conversion, and edit the profile JSON to update the MathML.
 
+### Suggest and apply figure crops locally
+
+On Windows, run `./scripts/install-crop-model.ps1` from PowerShell in the project directory. The setup installs the CPU runtime into `.venv` and downloads the pinned PP-DocLayout-S model into `models/PP-DocLayout-S/`. The weights are about 4.8 MB. The Python runtime and its dependencies require additional disk space. [PP-DocLayout-S model card](https://huggingface.co/PaddlePaddle/PP-DocLayout-S)
+
+```powershell
+.venv/Scripts/python.exe -m hermes serve --poppler-bin "C:\Program Files\Calibre2\app\bin" --crop-model models/PP-DocLayout-S
+```
+
+Upload a PDF as usual. Hermes uses detected figure captions to select pages for local inference, matches each caption to a nearby illustration, and renders accepted crops from the source PDF. Reviewed profile regions take priority. The EPUB still includes the original page for each automatically applied crop, and the **Review report** lists accepted crops and cases the detector skipped. The engine can finish conversion with source-page fallback if the detector fails. The source PDF and the page images stay on the computer.
+
+Open a conversion and select **Review crops → Suggest crop** to preview a proposed rectangle for a figure with a detected caption. Adjust the rectangle or description and click **Save and rebuild EPUB** to store a reviewed correction. For a noninteractive CLI conversion use `export --full --crop-model models/PP-DocLayout-S` with the usual arguments. The automatic pass currently covers captioned illustrations detected on the same page.
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.
