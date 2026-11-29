@@ -98,6 +98,12 @@ Open `http://127.0.0.1:8765/` in a browser on the same computer. Choose or drop 
 
 Hermes saves uploads and job history in `output/web-jobs/` by default. After a server restart, use **Retry conversion** to restart an interrupted job from its saved PDF. A PDF that matches a profile fingerprint uses that profile automatically. The server looks for profile JSON files in `benchmarks/profiles/` by default. Set `--jobs-dir`, `--profiles-dir`, or `--port` to use other local settings.
 
+### Review figures in the browser
+
+Open a completed conversion and select **Review figures**. Choose a detected figure or table caption. Hermes shows the source PDF page beside the current EPUB image or reconstructed page text. Draw the rectangle around the source figure or edit its four bounds in PDF points, then enter an image description and select **Save and rebuild EPUB**.
+
+Hermes saves an editable, fingerprinted profile in `output/web-jobs/book-profiles/` and starts a revision from the original upload. The previous conversion remains in the history with its downloads. Matching uploads use the saved profile automatically. The crop editor also lets you preserve an unreviewed table as an image. Existing structured table grids can be edited in the profile JSON.
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.

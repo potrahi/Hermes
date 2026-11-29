@@ -4,8 +4,11 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote, unquote, urlsplit
+from zipfile import ZipFile
 
-from .jobs import ARTIFACTS, Jobs, attempt_directory
+from .jobs import ARTIFACTS, Jobs, attempt_directory, read_json
+from .profiles import BLOCK_ID
+from .web_review import converted_page_text, review_items, source_image
 
 
 STATIC = Path(__file__).with_name("static")
@@ -13,6 +16,7 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/review.js": ("review.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -76,6 +80,52 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
+    def review_response(self, job, parts):
+        if job["status"] != "completed":
+            self.json_response({"error": "Review is available after conversion."}, HTTPStatus.CONFLICT)
+            return
+        jobs = self.server.jobs
+        attempt = attempt_directory(jobs.directory, job)
+        epub = attempt / "book.epub"
+        try:
+            if not parts:
+                _, analysis, profile = jobs.review_context(job)
+                self.json_response({"items": review_items(analysis, profile, epub)})
+                return
+            if len(parts) == 2:
+                action, value = parts
+                if action == "crop" and BLOCK_ID.fullmatch(value):
+                    with ZipFile(epub) as archive:
+                        content = archive.read(f"EPUB/images/{value}.png")
+                elif action in ("page", "source") and value.isascii() and value.isdigit() and len(value) < 10:
+                    page = int(value)
+                    analysis = read_json(attempt / "analysis.json")
+                    if not 1 <= page <= analysis["page_count"]:
+                        raise KeyError(page)
+                    geometry = analysis["pages"][page - 1]
+                    if action == "page":
+                        self.json_response({
+                            "width_pt": geometry["width_pt"], "height_pt": geometry["height_pt"],
+                            "converted_text": converted_page_text(epub, page),
+                        })
+                        return
+                    content = source_image(jobs.source_path(job), page, jobs.poppler_bin)
+                else:
+                    raise KeyError(value)
+                self.headers_for(HTTPStatus.OK, "image/png", len(content))
+                self.end_headers()
+                try:
+                    self.wfile.write(content)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
+        except (KeyError, FileNotFoundError):
+            pass
+        except (OSError, ValueError) as error:
+            self.json_response({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+            return
+        self.json_response({"error": "The requested review item was not found."}, HTTPStatus.NOT_FOUND)
+
     def do_GET(self):
         if not self.local_request():
             return
@@ -92,6 +142,9 @@ class Handler(BaseHTTPRequestHandler):
             job = self.server.jobs.get(parts[2])
             if job and len(parts) == 3:
                 self.json_response(self.server.jobs.public(job))
+                return
+            if job and len(parts) >= 4 and parts[3] == "review":
+                self.review_response(job, parts[4:])
                 return
             if job and len(parts) == 5 and parts[3] == "download" and parts[4] in ARTIFACTS:
                 if job["status"] != "completed":
@@ -127,6 +180,16 @@ class Handler(BaseHTTPRequestHandler):
                 job = self.server.jobs.retry(parts[2])
                 if job:
                     self.json_response(job, HTTPStatus.ACCEPTED)
+                    return
+            if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "revisions":
+                job = self.server.jobs.get(parts[2])
+                if job:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if self.headers.get_content_type() != "application/json" or not 1 <= length <= 16000:
+                        raise ValueError("Send valid crop corrections as JSON.")
+                    changes = json.loads(self.rfile.read(length))
+                    revision = self.server.jobs.revise(job, changes)
+                    self.json_response(revision, HTTPStatus.ACCEPTED)
                     return
         except ValueError as error:
             self.json_response({"error": str(error)}, HTTPStatus.BAD_REQUEST)

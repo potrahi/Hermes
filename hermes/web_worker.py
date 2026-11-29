@@ -4,16 +4,8 @@ from pathlib import Path
 
 from .book import build_book
 from .epub import write_book_epub
-from .jobs import read_json, write_json
-
-
-def matching_profile(source, directory):
-    candidates = sorted(directory.glob("*.json"))
-    if not candidates:
-        return None
-    with source.open("rb") as document:
-        fingerprint = hashlib.file_digest(document, "sha256").hexdigest()
-    return next((path for path in candidates if read_json(path).get("sha256") == fingerprint), None)
+from .jobs import write_json
+from .web_review import editable_profile
 
 
 def main():
@@ -23,13 +15,20 @@ def main():
     parser.add_argument("profiles", type=Path)
     parser.add_argument("--filename", required=True)
     parser.add_argument("--poppler-bin", type=Path)
+    parser.add_argument("--local-profiles", required=True, type=Path)
+    parser.add_argument("--profile", type=Path)
     args = parser.parse_args()
 
     def progress(stage, percent):
         write_json(args.attempt / "progress.json", {"stage": stage, "percent": percent})
 
     try:
-        profile = matching_profile(args.source, args.profiles)
+        with args.source.open("rb") as document:
+            fingerprint = hashlib.file_digest(document, "sha256").hexdigest()
+        local = args.local_profiles / f"{fingerprint}.json"
+        selected = args.profile or (local if local.is_file() else None)
+        profile = args.attempt / "profile.json"
+        write_json(profile, editable_profile(fingerprint, args.profiles, selected))
         book = build_book(args.source, poppler_bin=args.poppler_bin, profile_file=profile, progress=progress)
         book["source"]["filename"] = args.filename
         if "title" not in book["metadata"]:

@@ -15,8 +15,8 @@ Hermes will turn technical PDFs into reflowable EPUB 3.3 books for Apple Books. 
 | Initial check passed | 09. Check Apple Books on iPhone | The user opened both sample EPUBs on a physical iPhone and approved their initial appearance | Opening and initial appearance confirmed by the user. Individual results for text size, themes, search, code copy, and zoom were not recorded. |
 | Done | 10. Convert the complete books | Two reflowable EPUBs with cover, front and back matter, cross-section navigation, original-page supplements, and review reports | All 1,214 source pages are indexed. Both EPUBs passed EPUBCheck without warnings, and their representative chapters match the reviewed sample headings, code, tables, and captions. |
 | Done | 11. Run local jobs from the browser | Local Python web service and a buildless HTML, CSS, and JavaScript interface | The Toolkit PDF completed through the local HTTP API, and an interrupted job completed after a server restart and retry. Browser automation could not complete the visual preview. |
-| Next | 12. Review and revise in the browser | Side-by-side PDF region and reconstructed content, saved corrections, and re-export | Correct a flagged table or crop, rerun, and verify the change in the exported EPUB. |
-| Planned | 13. Extend the supported layouts | Page-selective OCR, multi-column reading order, and reviewable equation handling | Validate on new samples and rerun the two-book benchmark to catch regressions. |
+| Done | 12. Review and revise in the browser | Figure editor with source and EPUB panes, fingerprinted crop corrections, and revision history | Changed a Toolkit crop through the review API and verified the updated PNG and caption in the rebuilt EPUB. The previous EPUB remained intact. |
+| Next | 13. Extend the supported layouts | Page-selective OCR, multi-column reading order, and reviewable equation handling | Validate on new samples and rerun the two-book benchmark to catch regressions. |
 
 ## Benchmark pages
 

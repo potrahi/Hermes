@@ -57,6 +57,8 @@ function renderResult(job) {
   byId("job-result").hidden = !job;
   if (!job) return;
   byId("job-name").textContent = job.filename;
+  byId("job-revision").hidden = !job.revised_from;
+  document.dispatchEvent(new CustomEvent("hermes:selection", { detail: job.id }));
   showMessage("job-stage", job.status === "running" ? `${job.stage} · ${job.percent}%` : job.stage);
   const progress = byId("job-progress");
   progress.value = job.percent;
@@ -87,13 +89,19 @@ function renderJobs() {
     const name = document.createElement("span");
     name.textContent = entry.filename;
     const status = document.createElement("span");
-    status.textContent = labels[entry.status] || entry.status;
+    status.textContent = [labels[entry.status] || entry.status, entry.revised_from && "revision"].filter(Boolean).join(" · ");
     button.append(name, status);
     item.append(button);
     return item;
   });
   history.replaceChildren(...items);
   if (focused) history.querySelector(`[data-job-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+function trackJob(job) {
+  selectedJob = job.id;
+  jobs = [job, ...jobs];
+  renderJobs();
 }
 
 async function refresh() {
@@ -147,9 +155,7 @@ form.addEventListener("submit", async (event) => {
       headers: { "Content-Type": "application/pdf", "X-Filename": encodeURIComponent(file.name) },
       body: file,
     });
-    selectedJob = job.id;
-    jobs = [job, ...jobs];
-    renderJobs();
+    trackJob(job);
     if (selectedFile === file) {
       input.value = "";
       selectFile(null);

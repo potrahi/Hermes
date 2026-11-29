@@ -95,7 +95,31 @@ progress { width: 100%; height: .7rem; accent-color: var(--accent); }
 .job-button span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .job-button span:last-child { color: var(--muted); font-size: .88rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.review-panel { margin-top: 1rem; }
+.review-heading { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; }
+#review-form { display: grid; gap: .7rem; }
+#review-form select, #review-form input, #review-form textarea {
+  width: 100%;
+  padding: .45rem;
+  border: 1px solid var(--rule);
+  border-radius: .35rem;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+}
+.review-comparison { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; }
+.review-comparison figure { min-width: 0; margin: 0; }
+.review-comparison figcaption { font-size: .95rem; font-weight: 650; margin-bottom: .4rem; }
+.review-comparison img { display: block; width: 100%; height: auto; border-radius: .2rem; }
+.crop-frame { position: relative; background: white; border: 1px solid var(--rule); }
+#crop-overlay { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.converted-text { white-space: pre-wrap; overflow-wrap: anywhere; font: .94rem/1.5 Georgia, serif; margin: 0; }
+#review-form fieldset { margin: 0; border: 1px solid var(--rule); border-radius: .4rem; }
+.crop-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .65rem; margin-top: .6rem; }
+.crop-fields label { min-width: 0; font-size: .9rem; }
+#save-revision { justify-self: start; }
 @media (max-width: 42rem) {
-  .workspace { grid-template-columns: 1fr; }
+  .workspace, .review-comparison { grid-template-columns: 1fr; }
   .downloads { align-items: flex-start; }
+  .crop-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

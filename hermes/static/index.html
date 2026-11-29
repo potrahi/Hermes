@@ -6,6 +6,7 @@
   <title>Hermes · PDF to EPUB</title>
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
+  <script src="/review.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -35,6 +36,7 @@
         <p id="empty-result" class="muted">Choose a PDF to start a conversion.</p>
         <div id="job-result" hidden>
           <h3 id="job-name"></h3>
+          <p id="job-revision" class="muted" hidden>Revised conversion</p>
           <p id="job-stage" role="status"></p>
           <label for="job-progress" class="visually-hidden">Conversion progress</label>
           <progress id="job-progress" max="100" value="0"></progress>
@@ -44,10 +46,50 @@
             <a class="primary download" id="download-epub">Download EPUB</a>
             <a id="download-analysis">PDF analysis</a>
             <a id="download-review">Review report</a>
+            <button type="button" id="open-review" class="secondary">Review figures</button>
           </div>
         </div>
       </section>
     </div>
+    <section class="card review-panel" id="figure-review" aria-labelledby="figure-review-heading" hidden>
+      <div class="review-heading">
+        <h2 id="figure-review-heading" tabindex="-1">Review figures</h2>
+        <button type="button" id="close-review" class="secondary">Close review</button>
+      </div>
+      <p id="review-message" class="muted" role="status"></p>
+      <form id="review-form" hidden>
+        <label for="review-item">Figure or table</label>
+        <select id="review-item"></select>
+        <div class="review-comparison" id="review-comparison" hidden>
+          <figure>
+            <figcaption id="source-figure-caption">Source PDF page</figcaption>
+            <div class="crop-frame">
+              <img id="review-source" alt="Original PDF page">
+              <canvas id="crop-overlay" aria-hidden="true"></canvas>
+            </div>
+          </figure>
+          <figure>
+            <figcaption>Current EPUB</figcaption>
+            <img id="review-rendered" alt="Current EPUB figure" hidden>
+            <pre id="review-text" class="converted-text" hidden></pre>
+          </figure>
+        </div>
+        <fieldset>
+          <legend>Crop bounds in PDF points</legend>
+          <p class="muted">Draw a rectangle on the source page or enter the bounds below.</p>
+          <div class="crop-fields">
+            <label>Left <input id="crop-left" type="number" required min="0" step="0.01"></label>
+            <label>Top <input id="crop-top" type="number" required min="0" step="0.01"></label>
+            <label>Right <input id="crop-right" type="number" required min="0" step="0.01"></label>
+            <label>Bottom <input id="crop-bottom" type="number" required min="0" step="0.01"></label>
+          </div>
+        </fieldset>
+        <label for="crop-description">Image description</label>
+        <textarea id="crop-description" required maxlength="1000" rows="2"></textarea>
+        <p id="review-error" class="error" role="alert" hidden></p>
+        <button type="submit" class="primary" id="save-revision" disabled>Save and rebuild EPUB</button>
+      </form>
+    </section>
     <section class="history" aria-labelledby="history-heading">
       <h2 id="history-heading">Recent conversions</h2>
       <p id="empty-history" class="muted">No conversions yet.</p>

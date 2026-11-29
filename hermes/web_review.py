@@ -1,0 +1,123 @@
+import json
+import re
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+from .inspection import poppler_directory, run_poppler
+from .layout import normalized_heading
+from .regions import parse_regions
+
+
+def matching_profile(fingerprint, directory):
+    for path in sorted(directory.glob("*.json")):
+        if json.loads(path.read_text(encoding="utf-8")).get("sha256") == fingerprint:
+            return path
+    return None
+
+
+def editable_profile(fingerprint, directory, path=None):
+    path = path or matching_profile(fingerprint, directory)
+    if path is None:
+        return {"schema_version": 1, "sha256": fingerprint, "regions": []}
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    if profile.get("sha256") != fingerprint:
+        raise ValueError("This profile belongs to a different PDF.")
+    if "regions_file" in profile:
+        region_file = path.parent / profile.pop("regions_file")
+        regions = json.loads(region_file.read_text(encoding="utf-8"))
+        if regions.get("sha256") != fingerprint:
+            raise ValueError("The reviewed regions belong to a different PDF.")
+        profile["regions"] = regions["regions"]
+    profile.setdefault("regions", [])
+    return profile
+
+
+def region_key(page, caption):
+    return page, normalized_heading(caption)
+
+
+def review_items(analysis, profile, epub_path):
+    items = {}
+    registered = set()
+    with ZipFile(epub_path) as epub:
+        names = set(epub.namelist())
+    for region in profile["regions"]:
+        page, caption = region["page"], region["caption"]
+        key = region_key(page, caption)
+        registered.add(key)
+        if region["kind"] == "figure":
+            box = region["bbox_pt"]
+            asset = f"p{page}-{round(box[0] * 100)}-{round(box[1] * 100)}"
+            items[key] = {
+                "page": page, "caption": caption, "bbox_pt": box, "description": region["description"],
+                "asset": asset if f"EPUB/images/{asset}.png" in names else None,
+            }
+
+    for layout in analysis.get("layout", {}).get("pages", []):
+        page = layout["page"]
+        for candidate in layout["caption_candidates"]:
+            if candidate["type"] not in ("table", "figure") or candidate["possible_inline_reference"]:
+                continue
+            caption = f'{candidate["type"].title()} {candidate["label"]}'
+            key = region_key(page, caption)
+            if key not in registered:
+                items.setdefault(key, {
+                    "page": page, "caption": caption, "bbox_pt": None, "description": "", "asset": None,
+                })
+    return sorted(items.values(), key=lambda item: (item["page"], item["caption"]))
+
+
+def revised_profile(analysis, baseline, latest, candidates, changes):
+    if not isinstance(changes, dict):
+        raise ValueError("Send a figure and its crop coordinates.")
+    page, caption = changes.get("page"), changes.get("caption")
+    if type(page) is not int or not isinstance(caption, str):
+        raise ValueError("Choose a figure to update.")
+    key = region_key(page, caption)
+    selected = next((item for item in candidates if region_key(item["page"], item["caption"]) == key), None)
+    if selected is None:
+        raise ValueError("This figure is unavailable for editing.")
+    description = changes.get("description")
+    if not isinstance(description, str) or not description.strip() or len(description) > 1000:
+        raise ValueError("Enter a short description of what the image shows.")
+
+    old_regions = {region_key(item["page"], item["caption"]): item for item in baseline["regions"]}
+    regions = {region_key(item["page"], item["caption"]): item for item in latest["regions"]}
+    if regions.get(key) != old_regions.get(key):
+        raise ValueError("This figure changed in a newer conversion. Open that conversion to edit it.")
+    regions[key] = {
+        "page": page, "kind": "figure", "caption": selected["caption"],
+        "bbox_pt": changes.get("bbox_pt"), "description": description.strip(),
+    }
+    profile = {**latest, "regions": list(regions.values())}
+    parse_regions(profile["regions"], analysis)
+    return profile
+
+
+def source_image(source, page, directory):
+    return run_poppler(
+        poppler_directory(directory), "pdftoppm", "-q", "-png", "-singlefile", "-scale-to", "1300",
+        "-hide-annotations", "-f", str(page), "-l", str(page), str(source),
+    )
+
+
+def converted_page_text(epub_path, page):
+    anchor = f'id="pdf-page-{page}"'.encode()
+    lines = []
+    with ZipFile(epub_path) as epub:
+        for path in epub.namelist():
+            if not re.fullmatch(r"EPUB/(?:section-\d+|cover)\.xhtml", path):
+                continue
+            content = epub.read(path)
+            if anchor not in content:
+                continue
+            root = ElementTree.fromstring(content)
+            for node in root.iter():
+                if str(page) not in node.get("data-pdf-pages", "").split(","):
+                    continue
+                if node.tag.rsplit("}", 1)[-1] in ("p", "li", "pre", "aside", "figcaption", "h1", "h2", "h3", "h4"):
+                    text = " ".join("".join(node.itertext()).split())
+                    if text and not node.get("class") == "source-page":
+                        lines.append(text)
+            break
+    return "\n\n".join(lines)[:5000]

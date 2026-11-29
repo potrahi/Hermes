@@ -9,6 +9,8 @@ from pathlib import Path
 from queue import Queue
 from uuid import UUID, uuid4
 
+from .web_review import editable_profile, review_items, revised_profile
+
 
 ARTIFACTS = {
     "epub": ("book.epub", "application/epub+zip", ".epub"),
@@ -73,6 +75,8 @@ class Jobs:
         self.directory_lock = lock_directory(self.directory)
         self.poppler_bin = poppler_bin
         self.profiles = profiles
+        self.local_profiles = self.directory / "book-profiles"
+        self.local_profiles.mkdir(exist_ok=True)
         self.queue = Queue()
         self.lock = threading.Lock()
         self.closed = False
@@ -89,6 +93,16 @@ class Jobs:
 
     def record_path(self, job_id):
         return self.directory / job_id / "job.json"
+
+    def source_path(self, job):
+        return self.directory / job.get("source_id", job["id"]) / "source.pdf"
+
+    def review_context(self, job):
+        attempt = attempt_directory(self.directory, job)
+        analysis = read_json(attempt / "analysis.json")
+        saved = attempt / "profile.json"
+        profile = editable_profile(analysis["source"]["sha256"], self.profiles, saved if saved.is_file() else None)
+        return attempt, analysis, profile
 
     def records(self):
         for path in self.directory.glob("*/job.json"):
@@ -168,12 +182,44 @@ class Jobs:
                 return None
             if job["status"] not in ("failed", "interrupted"):
                 raise ValueError("Only failed or interrupted jobs can be retried.")
+            frozen = self.record_path(job_id).with_name("profile.json")
+            previous = attempt_directory(self.directory, job) / "profile.json"
+            if not frozen.exists() and previous.is_file():
+                write_json(frozen, read_json(previous))
             job = self.update(
                 job, attempt=job["attempt"] + 1, status="queued",
                 stage="Waiting for the conversion worker", percent=0, error=None,
             )
             self.queue.put(job_id)
             return self.public(job)
+
+    def revise(self, job, changes):
+        if job["status"] != "completed":
+            raise ValueError("Wait for conversion to finish before revising it.")
+        attempt, analysis, baseline = self.review_context(job)
+        candidates = review_items(analysis, baseline, attempt / "book.epub")
+        profile_path = self.local_profiles / f'{analysis["source"]["sha256"]}.json'
+        with self.lock:
+            latest = read_json(profile_path) if profile_path.is_file() else baseline
+            profile = revised_profile(analysis, baseline, latest, candidates, changes)
+            job_id = uuid4().hex
+            record = self.record_path(job_id)
+            record.parent.mkdir()
+            try:
+                write_json(record.with_name("profile.json"), profile)
+                revision = self.update(
+                    {"id": job_id, "filename": job["filename"], "size": job["size"], "created_at": timestamp(),
+                     "source_id": job.get("source_id", job["id"]), "revised_from": job["id"]},
+                    attempt=1, status="queued", stage="Waiting for the conversion worker", percent=0, error=None,
+                )
+                write_json(profile_path, profile)
+            except OSError:
+                record.unlink(missing_ok=True)
+                record.with_name("profile.json").unlink(missing_ok=True)
+                record.parent.rmdir()
+                raise
+            self.queue.put(job_id)
+        return self.public(revision)
 
     def run(self):
         while (job_id := self.queue.get()) is not None:
@@ -188,9 +234,13 @@ class Jobs:
                 attempt.mkdir()
                 args = [
                     sys.executable, "-m", "hermes.web_worker",
-                    str(self.directory / job_id / "source.pdf"), str(attempt), str(self.profiles),
+                    str(self.source_path(job)), str(attempt), str(self.profiles),
                     f'--filename={job["filename"]}',
+                    "--local-profiles", str(self.local_profiles),
                 ]
+                profile = self.record_path(job_id).with_name("profile.json")
+                if profile.is_file():
+                    args.extend(("--profile", str(profile)))
                 if self.poppler_bin:
                     args.extend(("--poppler-bin", str(self.poppler_bin)))
                 try:
