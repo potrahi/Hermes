@@ -2,8 +2,9 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from .inspection import poppler_directory, run_poppler
+from .inspection import render_pdf_page
 from .links import resolve_links
+from .ocr import SOURCE_IMAGE_STATES, recover_page
 from .preview import prepare_source, reconstruct_preview
 from .profiles import review_report
 from .regions import attach_captions
@@ -17,16 +18,17 @@ class Section:
     depth: int
 
 
-def book_sections(bookmarks, page_count):
+def book_sections(bookmarks, page_count, *, include_first_page=False):
+    first_page = 1 if include_first_page else 2
     starts = {}
     for bookmark in bookmarks:
         page, depth, title = bookmark["page"], bookmark["depth"], bookmark["title"]
-        if not page or not 2 <= page <= page_count:
+        if not page or not first_page <= page <= page_count:
             continue
         if depth == 0 or re.match(r"^chapter\s+\d+\b", title, re.I):
             starts.setdefault(page, (title, depth))
-    if page_count >= 2:
-        starts.setdefault(2, ("Front matter", 0))
+    if page_count >= first_page:
+        starts.setdefault(first_page, ("Front matter", 0))
     positions = sorted(starts)
     return [
         Section(starts[page][0], page, stop - 1, starts[page][1])
@@ -39,11 +41,8 @@ def page_anchor(number):
 
 
 def render_page(prepared, page, *, monochrome=False):
-    directory = poppler_directory(prepared.poppler_bin)
-    return run_poppler(
-        directory, "pdftoppm", "-q", "-gray" if monochrome else "-png", "-singlefile",
-        "-scale-to", "180" if monochrome else "1500", "-hide-annotations",
-        "-f", str(page), "-l", str(page), str(prepared.source.resolve()),
+    return render_pdf_page(
+        prepared.source, page, prepared.poppler_bin, scale=180 if monochrome else 1500, monochrome=monochrome,
     )
 
 
@@ -91,7 +90,8 @@ def page_inventory(prepared, blocks, sections):
     inventory = {1: {"page": 1, "status": "cover", "section": "Cover"}}
     for section in sections:
         for page in range(section.first_page, section.last_page + 1):
-            inventory[page] = {"page": page, "status": "reflowed", "section": section.title}
+            if page != 1:
+                inventory[page] = {"page": page, "status": "reflowed", "section": section.title}
 
     fallback = {}
     for block in blocks:
@@ -115,6 +115,17 @@ def page_inventory(prepared, blocks, sections):
     represented = {region["page"] for block in blocks for region in block["source_regions"]}
     missing.update(set(inventory) - represented)
     missing.discard(1)
+    for result in report.get("ocr", []):
+        page, status = result["page"], result["status"]
+        if status not in SOURCE_IMAGE_STATES:
+            continue
+        inventory[page]["ocr_status"] = status
+        if page != 1:
+            inventory[page].update(
+                status="reflowed_with_source_image" if status == "recovered" else "source_image_only",
+                fallback_reason="ocr_" + status,
+            )
+        missing.discard(page)
     for page in sorted(missing):
         status = "blank" if is_blank_page(prepared, page) else "source_image_only"
         inventory[page].update(status=status)
@@ -126,6 +137,8 @@ def insert_page_markers(blocks, section, inventory):
     def marker(number):
         block = {"kind": "pagebreak", "id": page_anchor(number), "source_regions": [{"page": number}]}
         status = inventory[number]["status"]
+        if status == "cover" and "ocr_status" in inventory[number]:
+            block["original"] = "cover.xhtml"
         if status == "reflowed_with_source_image":
             block["original"] = f"source-{number:04}.xhtml"
         if status == "source_image_only":
@@ -151,7 +164,12 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
     prepared = prepare_source(source, poppler_bin, region_file, profile_file)
     report = prepared.report
     total = report["page_count"]
-    sections = book_sections(report["bookmarks"], total)
+    include_first_page = False
+    if prepared.profile.ocr and 1 in prepared.profile.ocr.pages:
+        include_first_page = 1 in report["pages_without_text"] and 1 not in prepared.regions
+        if not include_first_page:
+            recover_page(prepared, 1)
+    sections = book_sections(report["bookmarks"], total, include_first_page=include_first_page)
     manuscripts = []
     heading_issues = []
     for section in sections:
@@ -189,7 +207,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
         "review": {
             "schema_version": 1, "source": report["source"], "page_count": total,
             "pages_without_text": report["pages_without_text"], "pages": list(inventory.values()),
-            **({"reading_order": report["reading_order"]} if "reading_order" in report else {}),
+            **{key: report[key] for key in ("reading_order", "ocr") if key in report},
             "link_summary": links,
             "review_report": review_report(blocks, prepared.profile, 1, total, heading_issues),
         },

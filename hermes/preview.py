@@ -1,3 +1,4 @@
+import base64
 from dataclasses import asdict, dataclass, replace
 from html import escape
 from itertools import groupby
@@ -5,9 +6,10 @@ from pathlib import Path
 from xml.etree.ElementTree import Element
 
 from .columns import ColumnFlow
-from .inspection import inspect_document
+from .inspection import inspect_document, render_pdf_page
 from .layout import normalized_heading
 from .links import FOOTNOTE_MARKER, resolve_links
+from .ocr import SOURCE_IMAGE_STATES, recover_page
 from .profiles import BookProfile, apply_headings, load_profile, review_report
 from .prose import (
     CODE_CUE, LIST_MARKER, MONOSPACE, REFERENCE_MARKER, STOP, WORD, Line, Run, append_line, line_spacing,
@@ -43,7 +45,7 @@ def prepare_source(source, poppler_bin, region_file, profile_file):
     return PreviewSource(source, poppler_bin, report, document.findall("page"), fonts, profile, regions, metadata, words)
 
 
-def reconstruct_preview(source, start, end, section_title=None):
+def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_images=False):
     layouts = source.report["layout"]["pages"]
     typical = source.report["layout"]["typical_body_font"]
     size = typical["size_pt"] if typical else 11
@@ -57,6 +59,21 @@ def reconstruct_preview(source, start, end, section_title=None):
     blocks = []
     for page in source.pages[start - 1:end]:
         number = int(page.attrib["number"])
+        if (ocr := recover_page(source, number)) and ocr[0]["status"] in SOURCE_IMAGE_STATES:
+            _, recovered = ocr
+            if include_ocr_images:
+                image = render_pdf_page(source.source, number, source.poppler_bin)
+                label = f"Original PDF page {number}"
+                blocks.append({
+                    "id": f"ocr-source-{number}", "kind": "figure", "runs": [],
+                    "source_regions": [{"page": number}], "review_flags": [],
+                    "asset": {
+                        "caption_label": label, "description": label,
+                        "image_base64": base64.b64encode(image).decode("ascii"),
+                    },
+                })
+            blocks.extend(recovered)
+            continue
         layout = layouts[number - 1]
         page_regions = source.regions.get(number, ())
         bands = source.profile.reading_order.get(number)
@@ -114,7 +131,7 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None, pro
     report = prepared.report
     if end > report["page_count"]:
         raise ValueError(f"The PDF has {report['page_count']} pages.")
-    title, blocks, heading_issues = reconstruct_preview(prepared, start, end)
+    title, blocks, heading_issues = reconstruct_preview(prepared, start, end, include_ocr_images=True)
     links = resolve_links(blocks)
     if prepared.regions:
         blocks = attach_captions(blocks)
@@ -126,7 +143,7 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None, pro
         "metadata": prepared.metadata,
         "coordinate_origin": "top_left",
         "pages_without_text": [page for page in report["pages_without_text"] if start <= page <= end],
-        **({"reading_order": report["reading_order"]} if "reading_order" in report else {}),
+        **{key: report[key] for key in ("reading_order", "ocr") if key in report},
         "link_summary": links,
         "review_report": review_report(blocks, prepared.profile, start, end, heading_issues),
         "blocks": blocks,
@@ -295,6 +312,8 @@ def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True):
 def same_block(block, previous, line, spacing, size, body_bounds):
     kind = block["kind"]
     if previous is None:
+        if "ocr_text_needs_review" in block["review_flags"]:
+            return False
         earlier = block["source_regions"][-1]["page"]
         if earlier != line.page - 1 or kind not in ("paragraph", "list_item") or line.kind != "paragraph":
             return False

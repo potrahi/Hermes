@@ -1,0 +1,139 @@
+import csv
+import io
+import logging
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from statistics import mean
+
+from .inspection import render_pdf_page
+from .prose import Run
+
+
+LOGGER = logging.getLogger(__name__)
+LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\+[A-Za-z][A-Za-z0-9_]*)*")
+OCR_TIMEOUT = 60
+WORD_CONFIDENCE = 55
+STRONG_WORD_CONFIDENCE = 75
+SOURCE_IMAGE_STATES = {"recovered", "no_readable_text", "unavailable", "failed"}
+
+
+@dataclass(frozen=True)
+class OcrSelection:
+    pages: frozenset[int]
+    language: str
+
+
+def load_ocr(settings, page_count):
+    if not isinstance(settings, dict) or settings.keys() - {"pages", "language"}:
+        raise ValueError("Profile ocr needs a pages list and an optional language.")
+    pages = settings.get("pages")
+    if not isinstance(pages, list) or not pages or any(
+        type(page) is not int or not 1 <= page <= page_count for page in pages
+    ) or len(set(pages)) != len(pages):
+        raise ValueError("OCR pages must be unique 1-based PDF page numbers.")
+    language = settings.get("language", "eng")
+    if not isinstance(language, str) or not LANGUAGE.fullmatch(language):
+        raise ValueError("Use Tesseract language codes such as eng or eng+deu.")
+    return OcrSelection(frozenset(pages), language)
+
+
+def tesseract_executable():
+    executable = shutil.which("tesseract")
+    if executable is None and (directory := os.environ.get("ProgramFiles")):
+        executable = shutil.which(str(Path(directory) / "Tesseract-OCR" / "tesseract.exe"))
+    return executable
+
+
+def read_tsv(data, page, geometry):
+    rows = csv.DictReader(io.StringIO(data), delimiter="\t", quoting=csv.QUOTE_NONE)
+    required = {"level", "block_num", "par_num", "left", "top", "width", "height", "conf", "text"}
+    if not required.issubset(rows.fieldnames or []):
+        raise ValueError("Tesseract returned an invalid TSV header.")
+    raster = next(rows, None)
+    if raster is None or raster["level"] != "1":
+        raise ValueError("Tesseract did not report raster dimensions.")
+    width, height = int(raster["width"]), int(raster["height"])
+    if width <= 0 or height <= 0:
+        raise ValueError("Tesseract reported invalid raster dimensions.")
+    scale_x, scale_y = geometry["width_pt"] / width, geometry["height_pt"] / height
+
+    paragraphs = {}
+    scores = []
+    readable_words = 0
+    has_strong_word = False
+    for row in rows:
+        if row["level"] != "5" or not row["text"]:
+            continue
+        word = row["text"].strip()
+        if not word:
+            continue
+        score = float(row["conf"])
+        if not 0 <= score <= 100:
+            raise ValueError("Tesseract reported an invalid word confidence.")
+        scores.append(score)
+        length = sum(character.isalnum() for character in word)
+        if length and score >= WORD_CONFIDENCE:
+            readable_words += 1
+            has_strong_word |= length >= 4 and score >= STRONG_WORD_CONFIDENCE
+        left, top, word_width, word_height = (int(row[key]) for key in ("left", "top", "width", "height"))
+        right, bottom = left + word_width, top + word_height
+        if not (0 <= left < right <= width and 0 <= top < bottom <= height):
+            raise ValueError("Tesseract reported a word box outside the raster.")
+        paragraphs.setdefault((row["block_num"], row["par_num"]), []).append((word, left, top, right, bottom))
+
+    blocks = []
+    if readable_words >= 2 or has_strong_word:
+        for index, words in enumerate(paragraphs.values(), 1):
+            left = min(word[1] for word in words) * scale_x
+            top = min(word[2] for word in words) * scale_y
+            right = max(word[3] for word in words) * scale_x
+            bottom = max(word[4] for word in words) * scale_y
+            blocks.append({
+                "id": f"p{page}-{round(left * 100)}-{round(top * 100)}-ocr-{index}",
+                "kind": "paragraph", "runs": [Run(" ".join(word[0] for word in words))],
+                "source_regions": [{"page": page, "bbox_pt": [round(value, 2) for value in (left, top, right, bottom)]}],
+                "review_flags": ["ocr_text_needs_review"],
+            })
+    stats = {"word_count": len(scores), "paragraph_count": len(blocks)}
+    if scores:
+        stats["mean_confidence"] = round(mean(scores), 1)
+        stats["low_confidence_words"] = sum(score < WORD_CONFIDENCE for score in scores)
+    return blocks, stats
+
+
+def recover_page(source, page):
+    """Return the selected page's OCR report and blocks, or None for native reconstruction."""
+    settings = source.profile.ocr
+    if settings is None or page not in settings.pages:
+        return None
+    geometry = source.report["pages"][page - 1]
+    result = {"page": page, "language": settings.language}
+    blocks = []
+    if geometry["text_span_count"]:
+        result["status"] = "skipped_native_text"
+    elif page in source.regions:
+        result["status"] = "skipped_reviewed_regions"
+    elif (executable := tesseract_executable()) is None:
+        result.update(status="unavailable", message="Tesseract was not found. Install it or add it to PATH.")
+    else:
+        try:
+            image = render_pdf_page(source.source, page, source.poppler_bin, scale=2800)
+            process = subprocess.run(
+                [executable, "stdin", "stdout", "-l", settings.language, "tsv"],
+                input=image, capture_output=True, timeout=OCR_TIMEOUT,
+            )
+            if process.returncode:
+                detail = process.stderr.decode("utf-8", errors="replace").strip()
+                raise ValueError(detail or f"Tesseract exited with code {process.returncode}.")
+            blocks, stats = read_tsv(process.stdout.decode("utf-8-sig"), page, geometry)
+            result.update(stats, status="recovered" if blocks else "no_readable_text")
+        except (OSError, ValueError, TypeError, csv.Error, subprocess.TimeoutExpired) as error:
+            result.update(status="failed", message=str(error)[:1000])
+    source.report.setdefault("ocr", []).append(result)
+    if "message" in result:
+        LOGGER.warning("OCR on PDF page %s: %s", page, result["message"])
+    return result, blocks

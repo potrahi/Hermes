@@ -120,6 +120,14 @@ def poppler_executable(directory: Path, program: str) -> str:
     return executable
 
 
+def render_pdf_page(source, page, poppler_bin, *, scale=1500, monochrome=False):
+    return run_poppler(
+        poppler_directory(poppler_bin), "pdftoppm",
+        "-q", "-gray" if monochrome else "-png", "-singlefile", "-scale-to", str(scale),
+        "-hide-annotations", "-f", str(page), "-l", str(page), str(source.resolve()),
+    )
+
+
 def outline_entries(outline: ElementTree.Element, depth: int = 0):
     for element in outline:
         if element.tag == "item":

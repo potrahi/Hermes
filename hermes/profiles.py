@@ -4,11 +4,12 @@ from dataclasses import dataclass, field
 
 from .columns import load_columns
 from .links import block_link_labels
+from .ocr import OcrSelection, load_ocr
 from .prose import Run
 from .regions import parse_regions, read_regions
 
 
-BLOCK_ID = re.compile(r"p([1-9]\d*)--?\d+--?\d+")
+BLOCK_ID = re.compile(r"p([1-9]\d*)--?\d+--?\d+(?:-ocr-[1-9]\d*)?")
 METADATA_FIELDS = {"title", "author", "subject", "language"}
 
 
@@ -19,6 +20,7 @@ class BookProfile:
     reviews: dict = field(default_factory=dict)
     regions: dict = field(default_factory=dict)
     reading_order: dict = field(default_factory=dict)
+    ocr: OcrSelection | None = None
 
 
 def load_profile(path, report):
@@ -30,7 +32,7 @@ def load_profile(path, report):
     if data.get("sha256") != report["source"]["sha256"]:
         raise ValueError("The book profile fingerprint does not match this PDF.")
     if set(data) - {"schema_version", "sha256", "metadata", "headings", "reviews", "regions", "regions_file",
-                    "reading_order"}:
+                    "reading_order", "ocr"}:
         raise ValueError("The book profile contains an unknown field.")
 
     metadata = data.get("metadata", {})
@@ -51,8 +53,11 @@ def load_profile(path, report):
     elif "regions" in data:
         regions = parse_regions(data["regions"], report)
 
-    return BookProfile({key: value.strip() for key, value in metadata.items()}, headings, reviews, regions,
-                       load_columns(data.get("reading_order", []), report))
+    return BookProfile(
+        metadata={key: value.strip() for key, value in metadata.items()}, headings=headings, reviews=reviews,
+        regions=regions, reading_order=load_columns(data.get("reading_order", []), report),
+        ocr=load_ocr(data["ocr"], report["page_count"]) if "ocr" in data else None,
+    )
 
 
 def correction_items(items, allowed, label):

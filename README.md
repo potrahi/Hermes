@@ -131,6 +131,27 @@ Add a `reading_order` list to a fingerprinted book profile. Each entry applies t
 
 Preview the page with `--profile` and `--format json` to check block order, or with `--format review` to check the reported result. Browser conversions use matching profiles from the profiles directories described above. If extracted text or a reviewed crop crosses a band edge or occupies the gutter, Hermes reports `needs_review` with the conflicting boxes, uses its default reading order for that page, and links to the original page in a full EPUB.
 
+### Recover text from scanned pages
+
+Install Tesseract 5 and the language data for the scan. Hermes looks for `tesseract` on PATH and also checks the standard `Tesseract-OCR` directory under Program Files on Windows. Run `tesseract --list-langs` (using the full executable path if needed) to check which language models are installed. [Tesseract installation guide](https://tesseract-ocr.github.io/tessdoc/Installation.html)
+
+Add an `ocr` field to the book's fingerprinted profile. Use 1-based PDF page numbers from `pages_without_text` in the inspection report. The language defaults to `eng`. Use `eng+deu` for a page that mixes English and German when both models are installed.
+
+```json
+{
+  "schema_version": 1,
+  "sha256": "replace-with-the-value-of-source.sha256-from-the-inspection-report",
+  "ocr": {
+    "pages": [8, 9, 37],
+    "language": "eng"
+  }
+}
+```
+
+Use the profile with `--profile` for CLI preview or export. For browser conversions, put the profile in the server's `--profiles-dir` before uploading, or edit the saved fingerprinted profile for that PDF in `output/web-jobs/book-profiles/` if one already exists. Start a new conversion to apply the change.
+
+Hermes reads the selected pages locally and skips pages with native text or reviewed crops. Recovered paragraphs are searchable and reflow with the book. They are flagged for review and linked to the original page in a full EPUB. When OCR yields no usable text, the engine is missing, or a language model fails to load, Hermes retains the page image. The review JSON reports a result per selected page, source bounds for recovered paragraphs, and OCR confidence where available. Confidence measures the recognizer's estimate. Verify technical notation and formatting against the original.
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.
