@@ -1,0 +1,48 @@
+{
+  "coordinate_space": "PDF points from the top left; pages are 1-based",
+  "books": [
+    {"id": "ddia", "pdf": "Designing Data Intensive Applications.pdf", "sha256": "3480da3ae9a353067c574924e296bee55b63adfb4af43cbb852a98fdd91e0394", "profile": "benchmarks/profiles/ddia.json", "pages": [
+      {"page": 138, "split": "development", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
+      {"page": 139, "split": "development", "figures": [{"caption": "Figure 4-1", "bbox_pt": [69, 50, 435, 358.5], "reading_anchor": {"relation": "before", "text": "Thrift and Protocol Buffers"}}]},
+      {"page": 140, "split": "development", "figures": [{"caption": "Figure 4-2", "bbox_pt": [70.7, 240.8, 434.5, 514.0], "reading_anchor": {"relation": "after", "text": "Example 4-1 in that format"}}]},
+      {"page": 145, "split": "development", "figures": [{"caption": "Figure 4-5", "bbox_pt": [70.7, 52.1, 434.5, 296.4], "reading_anchor": {"relation": "before", "text": "To parse the binary data"}}]},
+      {"page": 206, "split": "holdout", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
+      {"page": 207, "split": "holdout", "figures": [{"caption": "Figure 5-12", "bbox_pt": [70.7, 167.9, 433.3, 353.1], "reading_anchor": {"relation": "before", "text": "If each node simply overwrote"}}]},
+      {"page": 223, "split": "holdout", "figures": [{"caption": "Figure 6-1", "bbox_pt": [70.7, 52.1, 433.3, 247.7], "reading_anchor": {"relation": "before", "text": "Partitioning of Key-Value Data"}}]},
+      {"page": 224, "split": "holdout", "figures": [{"caption": "Figure 6-2", "bbox_pt": [70.7, 155.1, 433.3, 292.9], "reading_anchor": {"relation": "before", "text": "Ranges of keys are not necessarily"}}]}
+    ]},
+    {"id": "toolkit", "pdf": "The Data Warehouse Toolkit, 3rd Edition.pdf", "sha256": "aa7a4d2ebbabdc88769b2fbf2c6b6fb64e617588a721c9da89d195c8d0972f1a", "profile": "benchmarks/profiles/toolkit.json", "pages": [
+      {"page": 128, "split": "development", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
+      {"page": 131, "split": "development", "figures": [{"caption": "Figure 3-12", "bbox_pt": [149, 119, 518, 326], "reading_anchor": {"relation": "before", "text": "Retail Schema Extensibility"}}, {"caption": "Figure 3-13", "bbox_pt": [149, 369, 488, 532], "reading_anchor": {"relation": "before", "text": "Retail Schema Extensibility"}}]},
+      {"page": 132, "split": "development", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
+      {"page": 238, "split": "holdout", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
+      {"page": 239, "split": "holdout", "figures": [{"caption": "Figure 7-1", "bbox_pt": [149.8, 119.0, 484.8, 273.2], "reading_anchor": {"relation": "before", "text": "General Ledger Data"}}]},
+      {"page": 240, "split": "holdout", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
+      {"page": 241, "split": "holdout", "figures": [{"caption": "Figure 7-2", "bbox_pt": [149.8, 283.5, 517.1, 437.7], "reading_anchor": {"relation": "before", "text": "For the moment, we have purposely"}}]}
+    ]},
+    {"id": "fundamentals", "pdf": "Fundamentals of Data Engineering (Reis, JoeHousley, Matt) (Z-Library).pdf", "sha256": "7c7b266be2d7aadc2136945ba7519cbb922264f1ae5f80cc5709e47243dc1e05", "pages": [
+      {"page": 58, "split": "development", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
+      {"page": 59, "split": "development", "figures": [{"caption": "Figure 2-1", "bbox_pt": [70.7, 52.1, 433.3, 236.2], "reading_anchor": {"relation": "before", "text": "We begin the data engineering lifecycle"}}]},
+      {"page": 60, "split": "development", "figures": [{"caption": "Figure 2-2", "bbox_pt": [70.7, 53.3, 433.3, 143.5], "reading_anchor": {"relation": "before", "text": "Generation: Source Systems"}}, {"caption": "Figure 2-3", "bbox_pt": [70.7, 464.2, 433.3, 551.0], "reading_anchor": {"relation": "after", "text": "Most application databases"}}]},
+      {"page": 61, "split": "development", "figures": [{"caption": "Figure 2-4", "bbox_pt": [70.7, 108.8, 433.3, 266.3], "reading_anchor": {"relation": "before", "text": "Evaluating source systems"}}]},
+      {"page": 120, "split": "holdout", "figures": [{"caption": "Figure 3-8", "bbox_pt": [70.7, 500.1, 433.3, 541.8], "reading_anchor": {"relation": "after", "text": "The workflow first starts"}}]},
+      {"page": 121, "split": "holdout", "figures": [{"caption": "Figure 3-9", "bbox_pt": [70.7, 177.1, 433.3, 263.9], "reading_anchor": {"relation": "before", "text": "Brownfield Versus Greenfield Projects"}}]},
+      {"page": 122, "split": "holdout", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
+      {"page": 123, "split": "holdout", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
+      {"page": 312, "split": "development", "figures": [{"caption": "Figure 8-11", "bbox_pt": [71, 190, 433, 288], "reading_anchor": {"relation": "before", "text": "Data Modeling"}}], "note": "Visible printed caption missing from native caption candidates."}
+    ]},
+    {"id": "inmon", "pdf": "W_H_Inmon-Building_the_Data_Warehouse-EN.pdf", "sha256": "2a2e1ee983474ced3b47b6a25a9831ba3c246721397a15560b700f71250dae70", "pages": [
+      {"page": 24, "split": "development", "figures": [], "note": "Decorative chapter photograph and title, excluded from illustration crops."},
+      {"page": 26, "split": "development", "figures": [{"caption": "Figure 1.1", "bbox_pt": [110.5, 54.7, 476.7, 526.8]}]},
+      {"page": 27, "split": "development", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
+      {"page": 30, "split": "development", "figures": [{"caption": "Figure 1.3", "bbox_pt": [110.5, 59.6, 451.9, 418.7], "reading_anchor": {"relation": "before", "text": "When management receives"}}]},
+      {"page": 91, "split": "holdout", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
+      {"page": 92, "split": "holdout", "figures": [{"caption": "Figure 2.26", "bbox_pt": [110.5, 55.6, 461.8, 182.7]}]},
+      {"page": 93, "split": "holdout", "figures": [{"caption": "Figure 2.27", "bbox_pt": [101.8, 54.4, 456.8, 393.9]}, {"caption": "Figure 2.28", "bbox_pt": [100.6, 434.9, 264.4, 586.5]}]},
+      {"page": 94, "split": "holdout", "figures": [{"caption": "Figure 2.29", "bbox_pt": [109.2, 59.6, 430.8, 249.8], "reading_anchor": {"relation": "before", "text": "Figure 2.29 shows"}}]}
+    ]},
+    {"id": "captionless-control", "fixture": "benchmarks/figures/captionless.pdf", "sha256": "d0b13a905bd7d71de458717395a45d29fa695826a8714fed9a439607917519ca", "pages": [
+      {"page": 2, "split": "development", "note": "Original synthetic raster diagram with internal title and nearby prose; the source has no printed figure caption.", "figures": [{"caption": null, "bbox_pt": [75, 170, 345, 305], "reading_anchor": {"relation": "before", "text": "The following paragraph comes after"}}]}
+    ]}
+  ]
+}

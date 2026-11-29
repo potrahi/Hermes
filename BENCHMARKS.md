@@ -36,3 +36,22 @@ The detector proposed 13 rectangles. Five met the initial automatic confidence a
 The two proposed crops with reviewed reference rectangles had intersection-over-union scores of 0.931 for DDIA Figure 4-1 and 0.961 for Toolkit Figure 3-12. The detector did not match Toolkit Figure 3-13, a pair of tabular reports. A DDIA proposal omitted a title above a diagram, and an Inmon proposal crossed adjacent text despite a high model score. Hermes keeps the original page accessible and respects existing reviewed regions.
 
 A full export of the 445-page Fundamentals PDF applied 32 crops and reported 78 captions for review. The complete file and the four-page browser sample both passed EPUBCheck 5.3.0 without errors or warnings.
+
+## Automatic crop reference set
+
+The [reference annotations](benchmarks/figures/reference.json) cover 33 pages and 24 expected illustrations. Twelve pages have no expected crop, including the decorative chapter photograph on Inmon page 24. Fundamentals page 312 tests a visible caption that native extraction missed. The original synthetic captionless control contains a raster illustration between two paragraphs. PDF source fingerprints pin the four book editions. Page numbers are 1-based. Rectangles use PDF points from the top left. Where a nearby text anchor is listed, it gives the required reading order relative to the illustration. Multiple figures appear in their expected order within the page.
+
+Use the 17 development pages with 13 expected illustrations for tuning. Keep the 16 holdout pages with 11 expected illustrations for validation. The holdout groups are distinct from the pages used to tune the pilot.
+
+```powershell
+.venv/Scripts/python.exe -m benchmarks.figure_crops --split development --crop-model models/PP-DocLayout-S --poppler-bin "C:\Program Files\Calibre2\app\bin"
+```
+
+The runner uses the production crop selection and page reconstruction on the selected pages. It scores both runs, with and without saved profiles. A crop passes if its intersection-over-union is at least 0.80, it covers at least 95% of the reference rectangle, and its caption and annotated reading position match. Missing crops and extra crops are counted separately. The geometry check measures reference coverage. Visual inspection is still needed to confirm fine details and final EPUB rendering.
+
+| Pilot settings | Development passes | Holdout passes | Missing | Extra |
+| --- | ---: | ---: | ---: | ---: |
+| Without saved profiles | 3 / 13 | 2 / 11 | 19 | 0 |
+| With saved profiles | 5 / 13 | 2 / 11 | 17 | 0 |
+
+The initial unprofiled run missed 12 crops below the confidence threshold. Four had no unique match, one crossed extracted text, and the captionless control and Fundamentals page 312 never entered the caption-driven crop pass. The current pass only targets pages with detected figure captions, which limits the opportunity for false positives.
