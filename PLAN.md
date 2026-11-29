@@ -7,8 +7,8 @@ Hermes will turn technical PDFs into reflowable EPUB 3.3 books for Apple Books. 
 | Done | 01. Establish the project baseline | English roadmap, source-book assessment, Calibre comparison, Git history, and ignore rules | Git tracks project files while local source books and generated EPUBs stay outside history. |
 | Done | 02. Inspect PDFs | Python CLI that reports metadata, PDF fingerprint, page geometry, text coverage, linked text, fonts, and nested bookmarks | Verified on both books. Page and bookmark counts agree with the earlier survey, and pages without text are identified by PDF page number. |
 | Done | 03. Profile page layouts | Optional layout report with repeated margin text, likely chapter headings, font patterns, and layout changes | Verified chapter starts, margin text, and technical captions against representative pages from both books. Uncertain chapter matches and possible inline figure references are visible in the report. |
-| Next | 04. Reconstruct prose | A document model with stable block IDs and PDF page/region references, plus an HTML view of headings, paragraphs, lists, and inline emphasis | Read continuous prose in both sample chapters. Verify paragraph joins and hyphenation across page breaks. |
-| Planned | 05. Preserve code and links | Copyable code blocks, inline code, chapter anchors, and footnote links | Compare the JSON and Thrift examples with the PDF, including whitespace and syntax. Follow sample chapter and footnote links. |
+| Done | 04. Reconstruct prose | HTML previews and JSON blocks with stable IDs, PDF regions, headings, paragraphs, lists, and inline emphasis | Verified representative reading order, paragraph and list continuations, and broken words in both sample chapters. Ambiguous hyphens are flagged. |
+| Next | 05. Preserve code and links | Copyable code blocks, inline code, chapter anchors, and footnote links | Compare the JSON and Thrift examples with the PDF, including whitespace and syntax. Follow sample chapter and footnote links. |
 | Planned | 06. Preserve tables and diagrams | Reconstructed HTML tables where cell relationships are recoverable, plus region crops and captions for diagrams and uncertain tables | Verify the comparison table in the first book and the Toolkit date table and retail schema against the source. |
 | Planned | 07. Apply reusable book corrections | Editable, fingerprinted local profiles for heading overrides, metadata corrections, crop bounds, and explicit review decisions | Reruns reproduce the same corrections and report any unresolved blocks by page and region. |
 | Planned | 08. Export sample EPUBs | Reflowable EPUB 3.3 for each sample chapter, with ordered chapters, responsive styles, and navigation | Both packages pass EPUBCheck. Links, tables, code, and figures are present in the exported files. |
@@ -22,5 +22,5 @@ Hermes will turn technical PDFs into reflowable EPUB 3.3 books for Apple Books. 
 
 Page numbers are 1-based PDF file positions.
 
-- Designing Data-Intensive Applications, Chapter 4, pages 133–172. Inspect the code and diagram on pages 138–139. Use page 113 as an additional test for the comparison table and footnote.
+- Designing Data-Intensive Applications, Chapter 4, pages 133–166. Part II starts on PDF page 167. Inspect the code and diagram on pages 138–139. Use page 113 as an additional test for the comparison table and footnote.
 - The Data Warehouse Toolkit, 3rd Edition, Chapter 3, pages 105–146. Inspect the date table and retail schema on pages 117 and 131.

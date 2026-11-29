@@ -37,12 +37,16 @@ def read_spans(page, fonts):
     for element in page.findall("text"):
         content = " ".join("".join(element.itertext()).split())
         if content:
-            yield Span(
-                content,
-                float(element.attrib["left"]), float(element.attrib["top"]),
-                float(element.attrib["width"]), float(element.attrib["height"]),
-                fonts.get(element.get("font")),
-            )
+            yield source_span(element, fonts, content)
+
+
+def source_span(element, fonts, content):
+    return Span(
+        content,
+        float(element.attrib["left"]), float(element.attrib["top"]),
+        float(element.attrib["width"]), float(element.attrib["height"]),
+        fonts.get(element.get("font")),
+    )
 
 
 def edge_signature(span, page, width, height):
@@ -57,8 +61,10 @@ def edge_signature(span, page, width, height):
     if match:
         printed_page = int(match[1] or match[2])
         signal = "page_number_sequence", printed_page - page
-    else:
+    elif any(character.isalpha() for character in span.text):
         signal = "repeated_margin_text", span.text.casefold()
+    else:
+        return None
     return edge, side, round(position * 100), span.font, signal
 
 
@@ -122,16 +128,20 @@ def profile_layout(document, fonts, bookmarks):
 
     source_pages = []
     repeated_edges = defaultdict(set)
+    interior_fonts = Counter()
     for page in document.findall("page"):
         number = int(page.attrib["number"])
         width, height = float(page.attrib["width"]), float(page.attrib["height"])
         spans = list(read_spans(page, fonts))
         edges = [(span, edge_signature(span, number, width, height)) for span in spans]
-        for _, signature in edges:
+        for span, signature in edges:
             if signature is not None:
                 repeated_edges[signature].add(number)
+            if span.font and height > 0 and EDGE_FRACTION < span.top / height < 1 - EDGE_FRACTION:
+                interior_fonts[span.font] += len(span.text)
         source_pages.append((number, width, height, spans, edges))
 
+    interior_font = interior_fonts.most_common(1)[0][0] if interior_fonts else None
     prepared = []
     typical_fonts = Counter()
     for number, width, height, spans, edges in source_pages:
@@ -139,7 +149,8 @@ def profile_layout(document, fonts, bookmarks):
         body = []
         for span, signature in edges:
             support = len(repeated_edges[signature]) if signature is not None else 0
-            if support >= MIN_REPEATED_PAGES:
+            repeated_body_text = signature and signature[-1][0] == "repeated_margin_text" and span.font == interior_font
+            if support >= MIN_REPEATED_PAGES and not repeated_body_text:
                 margin_candidates.append({
                     **span.evidence(), "edge": signature[0], "matching_pages": support,
                     "signal": signature[-1][0],

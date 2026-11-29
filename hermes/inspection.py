@@ -11,6 +11,11 @@ from .layout import profile_layout
 
 def inspect_pdf(source: Path, poppler_bin: Path | None = None, *, include_layout: bool = False) -> dict:
     """Collect source evidence without modifying or rendering the PDF."""
+    report, _, _ = inspect_document(source, poppler_bin, include_layout=include_layout)
+    return report
+
+
+def inspect_document(source: Path, poppler_bin: Path | None = None, *, include_layout=False):
     source = source.resolve(strict=True)
     if not source.is_file():
         raise ValueError(f"Expected a PDF file: {source}")
@@ -91,7 +96,7 @@ def inspect_pdf(source: Path, poppler_bin: Path | None = None, *, include_layout
     }
     if include_layout:
         report["layout"] = profile_layout(document, font_specs, bookmarks)
-    return report
+    return report, document, font_specs
 
 
 def run_poppler(directory: Path, program: str, *arguments: str) -> bytes:

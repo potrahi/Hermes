@@ -1,9 +1,11 @@
 import argparse
 import json
+import sys
 from pathlib import Path
 from xml.etree.ElementTree import ParseError
 
 from .inspection import inspect_pdf
+from .preview import build_preview, render_preview, serialize_preview
 
 
 def main():
@@ -12,14 +14,24 @@ def main():
     inspect = commands.add_parser("inspect", help="Write a PDF inspection report as JSON.")
     inspect.add_argument("pdf", type=Path, help="Source PDF path.")
     inspect.add_argument("--layout", action="store_true", help="Include page layout candidates.")
-    inspect.add_argument(
-        "--poppler-bin",
-        type=Path,
-        help="Directory containing Poppler's pdftohtml and pdfinfo.",
-    )
+    preview = commands.add_parser("preview", help="Reconstruct prose from a PDF page range.")
+    preview.add_argument("pdf", type=Path, help="Source PDF path.")
+    preview.add_argument("--pages", nargs=2, type=int, required=True, metavar=("START", "END"))
+    preview.add_argument("--format", choices=("html", "json"), default="html")
+    for command in (inspect, preview):
+        command.add_argument(
+            "--poppler-bin", type=Path, help="Directory containing Poppler's pdftohtml and pdfinfo."
+        )
     arguments = parser.parse_args()
     try:
-        report = inspect_pdf(arguments.pdf, arguments.poppler_bin, include_layout=arguments.layout)
+        if arguments.command == "inspect":
+            report = inspect_pdf(arguments.pdf, arguments.poppler_bin, include_layout=arguments.layout)
+        else:
+            report = build_preview(arguments.pdf, *arguments.pages, poppler_bin=arguments.poppler_bin)
+            if arguments.format == "html":
+                sys.stdout.buffer.write(render_preview(report).encode("utf-8"))
+                return
+            report = serialize_preview(report)
     except (OSError, ValueError, ParseError) as error:
         parser.exit(1, f"hermes: {error}\n")
     print(json.dumps(report, indent=2))

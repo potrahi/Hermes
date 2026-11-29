@@ -32,6 +32,15 @@ Add `--layout` to include a page layout profile. It lists font usage by page, re
 
 The layout profile compares margin text and page-number sequences across multiple pages. It measures body-text shifts against pages of the same size and parity to account for alternating margins. Treat each result as evidence for review. Headings that do not match a single extracted span can require manual review, caption labels can also occur in prose, and graphical crop marks do not appear in this text-based profile.
 
+## Preview a chapter
+
+```powershell
+python -m hermes preview "books/Designing Data Intensive Applications.pdf" --pages 133 166 --poppler-bin "C:\Program Files\Calibre2\app\bin" > output/ddia-chapter-4.html
+python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --poppler-bin "C:\Program Files\Calibre2\app\bin" > output/toolkit-chapter-3.html
+```
+
+Both ends of the page range are inclusive. Open the HTML in a browser. Use `--format json` to get the same blocks and their PDF coordinates, including both source regions when a paragraph crosses a page break. The preview retains headings, lists, emphasis, and inline superscripts. It collapses unresolved technical material in the HTML and flags uncertain line-end hyphens in the JSON. Exact code layout, linked notes, diagrams, and structured tables are upcoming milestones.
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.
@@ -53,7 +62,7 @@ The layout profile compares margin text and page-number sequences across multipl
 
 The [project roadmap](PLAN.md) breaks these milestones into deliverables with acceptance criteria and tracks their status.
 
-1. **Build the inspector and one-chapter exports.** Prototype the pipeline as a Python command-line tool so the same inputs and settings can be rerun. Start with `pdfplumber` for text geometry and table candidates and `pypdfium2` for page and region rendering. Produce an analysis report and an EPUB for Chapter 4 of Designing Data-Intensive Applications (PDF pages 133–172) and Chapter 3 of The Data Warehouse Toolkit (PDF pages 105–146). Add page 113 of the first book as a standalone table and footnote test. [pdfplumber](https://github.com/jsvine/pdfplumber) · [pypdfium2](https://pypdfium2.readthedocs.io/en/stable/readme.html)
+1. **Build the inspector and one-chapter exports.** Prototype the pipeline as a Python command-line tool so the same inputs and settings can be rerun. The current inspector uses Poppler for text geometry. Evaluate `pdfplumber` for table candidates and `pypdfium2` for page and region rendering. Produce an analysis report and an EPUB for Chapter 4 of Designing Data-Intensive Applications (PDF pages 133–166) and Chapter 3 of The Data Warehouse Toolkit (PDF pages 105–146). Add page 113 of the first book as a standalone table and footnote test. [pdfplumber](https://github.com/jsvine/pdfplumber) · [pypdfium2](https://pypdfium2.readthedocs.io/en/stable/readme.html)
 2. **Convert both complete books.** Verify chapter and front/back matter boundaries, cover, complete navigation, recurring page ornaments, and each flagged region. Save reusable book profiles and compare the full conversions against the reviewed chapter samples. Measure whether every source page is accounted for and inspect the EPUB on an iPhone.
 3. **Build the local browser interface.** Use the same Python engine behind a local FastAPI service. The interface should open a PDF, show analysis and progress, let the reader compare flagged PDF regions with the reconstructed chapter, accept corrections and reruns, and export the EPUB with its validation report. Keep long-running conversions in a separate local process and persist their status for recovery. [FastAPI background task guidance](https://fastapi.tiangolo.com/tutorial/background-tasks/#caveat)
 4. **Extend coverage after the two-book benchmark.** Add page-selective OCR for missing or unusable text layers, then test multi-column layouts, more complex tables, and equations against additional books.
