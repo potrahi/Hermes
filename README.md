@@ -17,6 +17,17 @@ Both PDFs are good inputs for a native-text prototype. Pages without extracted t
 
 Default `ebook-convert` in Calibre 9.9.0 produced EPUB 2 files with 210 and 548 navigation entries, respectively. Neither file contained semantic code blocks or tables. In Designing Data-Intensive Applications, the JSON example and the comparison table became ordinary paragraphs. In the Toolkit, the retail schema labels survived as text, while their visual relationships were lost. Calibre also attempted to split at body text that looked like a chapter heading. Compare Hermes against this baseline for structure and fidelity. The baseline was inspected in the EPUB markup. Device rendering remains a separate check. [Calibre PDF conversion documentation](https://manual.calibre-ebook.com/conversion.html#convert-pdf-documents)
 
+## Run the PDF inspector
+
+From the project root, use Python 3.11 or later and a Poppler installation that includes both `pdftohtml` and `pdfinfo`. Place its binary directory on PATH or pass it explicitly with `--poppler-bin`. On this Windows setup, the tools bundled with Calibre are available in the directory shown below.
+
+```powershell
+New-Item -ItemType Directory -Force output | Out-Null
+python -m hermes inspect "books/Designing Data Intensive Applications.pdf" --poppler-bin "C:\Program Files\Calibre2\app\bin" > output/ddia-inspection.json
+```
+
+The JSON report includes the source fingerprint, PDF metadata, page sizes, text coverage, text spans containing links, fonts, and bookmarks with their nesting depth. Page numbers are 1-based PDF file positions. A page without extracted text is a candidate for visual review. Page geometry and font sizes reflect the values reported by Poppler. Store local reports under `output/`.
+
 ## Conversion workflow
 
 1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.

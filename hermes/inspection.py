@@ -1,0 +1,113 @@
+import hashlib
+import re
+import shutil
+import subprocess
+from collections import Counter
+from pathlib import Path
+from xml.etree import ElementTree
+
+
+def inspect_pdf(source: Path, poppler_bin: Path | None = None) -> dict:
+    """Collect source evidence without modifying or rendering the PDF."""
+    source = source.resolve(strict=True)
+    if not source.is_file():
+        raise ValueError(f"Expected a PDF file: {source}")
+    with source.open("rb") as pdf:
+        fingerprint = hashlib.file_digest(pdf, "sha256").hexdigest()
+
+    if poppler_bin is None:
+        pdftohtml = shutil.which("pdftohtml")
+        if pdftohtml is None:
+            raise ValueError("Poppler's pdftohtml was not found on PATH. Use --poppler-bin.")
+        poppler_bin = Path(pdftohtml).parent
+
+    info = run_poppler(poppler_bin, "pdfinfo", "-enc", "UTF-8", str(source))
+    fields = dict(line.split(":", 1) for line in info.decode("utf-8").splitlines() if ":" in line)
+    if "Pages" not in fields:
+        raise ValueError("pdfinfo did not report a page count.")
+
+    xml = run_poppler(
+        poppler_bin, "pdftohtml",
+        "-q", "-xml", "-i", "-zoom", "1", "-noroundcoord", "-enc", "UTF-8",
+        "-stdout", str(source),
+    )
+    document = ElementTree.fromstring(xml)
+    font_specs = {}
+    fonts_used = Counter()
+    pages = []
+
+    for page in document.findall("page"):
+        for spec in page.findall("fontspec"):
+            family = re.sub(r"^[A-Z]{6}\+", "", spec.attrib["family"])
+            font_specs[spec.attrib["id"]] = (family, float(spec.attrib["size"]))
+        spans = []
+        for element in page.findall("text"):
+            content = "".join(element.itertext()).strip()
+            if content:
+                spans.append((element, content))
+                font = font_specs.get(element.get("font"))
+                if font is not None:
+                    fonts_used[font] += 1
+
+        pages.append({
+            "page": int(page.attrib["number"]),
+            "width_pt": float(page.attrib["width"]),
+            "height_pt": float(page.attrib["height"]),
+            "text_span_count": len(spans),
+            "text_character_count": sum(len(content) for _, content in spans),
+            "replacement_character_count": sum(content.count("\ufffd") for _, content in spans),
+            "linked_text_span_count": sum(element.find("a") is not None for element, _ in spans),
+        })
+
+    page_count = int(fields["Pages"])
+    if [page["page"] for page in pages] != list(range(1, page_count + 1)):
+        raise ValueError("The Poppler page inventory does not match the PDF page count.")
+
+    bookmarks = [entry for outline in document.findall("outline") for entry in outline_entries(outline)]
+    return {
+        "schema_version": 1,
+        "source": {"filename": source.name, "sha256": fingerprint},
+        "extractor": {"name": "Poppler", "version": document.get("version")},
+        "metadata": {
+            key: fields[label].strip()
+            for key, label in (
+                ("title", "Title"), ("author", "Author"), ("subject", "Subject"),
+                ("creator", "Creator"), ("producer", "Producer"), ("pdf_version", "PDF version"),
+            )
+            if label in fields
+        },
+        "tagged": fields.get("Tagged", "").strip() == "yes",
+        "page_count": page_count,
+        "pages_without_text": [page["page"] for page in pages if not page["text_span_count"]],
+        "bookmark_count": len(bookmarks),
+        "bookmarks": bookmarks,
+        "fonts": [
+            {"family": family, "size_pt": size, "text_span_count": count}
+            for (family, size), count in sorted(fonts_used.items())
+        ],
+        "pages": pages,
+    }
+
+
+def run_poppler(directory: Path, program: str, *arguments: str) -> bytes:
+    executable = shutil.which(str(directory.resolve() / program))
+    if executable is None:
+        raise ValueError(f"Poppler's {program} was not found in {directory}.")
+    result = subprocess.run([executable, *arguments], capture_output=True)
+    if result.returncode:
+        message = result.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"{program} failed: {message or f'exit code {result.returncode}'}")
+    return result.stdout
+
+
+def outline_entries(outline: ElementTree.Element, depth: int = 0):
+    for element in outline:
+        if element.tag == "item":
+            destination = element.get("page", "")
+            yield {
+                "title": "".join(element.itertext()).strip(),
+                "page": int(destination) if destination.isdecimal() and int(destination) > 0 else None,
+                "depth": depth,
+            }
+        elif element.tag == "outline":
+            yield from outline_entries(element, depth + 1)
