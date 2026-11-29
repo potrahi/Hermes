@@ -1,17 +1,22 @@
+import errno
 import json
+import logging
 import shutil
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from logging.handlers import RotatingFileHandler
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote, unquote, urlsplit
 from zipfile import ZipFile
 
-from .jobs import ARTIFACTS, Jobs, attempt_directory, read_json
+from .inspection import poppler_directory, poppler_executable
+from .jobs import ARTIFACTS, Jobs, attempt_directory, diagnostic_log, read_json
 from .profiles import BLOCK_ID
 from .web_review import converted_page_text, review_items, source_image
 
 
 STATIC = Path(__file__).with_name("static")
+LOGGER = logging.getLogger(__name__)
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -22,6 +27,9 @@ ASSETS = {
 
 class LocalServer(ThreadingHTTPServer):
     allow_reuse_address = False
+
+    def handle_error(self, request, client_address):
+        LOGGER.exception("Unhandled request error")
 
     def __init__(self, port, jobs_dir, poppler_bin, profiles):
         super().__init__(("127.0.0.1", port), Handler)
@@ -34,6 +42,13 @@ class LocalServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 30
+
+    def log_request(self, code="-", size="-"):
+        if isinstance(code, int) and code >= 400:
+            LOGGER.warning("%s returned %s", self.command, code)
+
+    def log_error(self, format, *args):
+        LOGGER.warning(format, *args)
 
     def local_request(self):
         port = self.server.server_port
@@ -146,6 +161,9 @@ class Handler(BaseHTTPRequestHandler):
             if job and len(parts) >= 4 and parts[3] == "review":
                 self.review_response(job, parts[4:])
                 return
+            if job and parts[3:] == ["log"] and (log := diagnostic_log(self.server.jobs.directory, job)):
+                self.file_response(log, "text/plain; charset=utf-8", f'hermes-attempt-{log.parent.name.removeprefix("attempt-")}.log')
+                return
             if job and len(parts) == 5 and parts[3] == "download" and parts[4] in ARTIFACTS:
                 if job["status"] != "completed":
                     self.json_response({"error": "Downloads are available after conversion."}, HTTPStatus.CONFLICT)
@@ -195,17 +213,52 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response({"error": str(error)}, HTTPStatus.BAD_REQUEST)
             return
         except OSError:
+            LOGGER.exception("Could not save local job")
             self.json_response({"error": "The local job could not be saved. Check the job directory."}, HTTPStatus.INTERNAL_SERVER_ERROR)
             return
         self.json_response({"error": "The requested resource was not found."}, HTTPStatus.NOT_FOUND)
 
 
 def serve(port, jobs_dir, poppler_bin, profiles):
-    with LocalServer(port, jobs_dir, poppler_bin, profiles) as server:
-        print(f"Hermes is running at http://127.0.0.1:{server.server_port}/", flush=True)
+    jobs_dir = jobs_dir.resolve()
+    log_path = jobs_dir / "server.log"
+    try:
+        jobs_dir.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(log_path, maxBytes=1024 * 1024, backupCount=1, encoding="utf-8")
+    except OSError as error:
+        raise OSError(f"Cannot write the Hermes log at {log_path}. Use --jobs-dir with a writable directory. {error}") from error
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    logger = logging.getLogger("hermes")
+    level = logger.level
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
+    try:
+        directory = poppler_directory(poppler_bin).resolve()
+        for program in ("pdfinfo", "pdftohtml", "pdftoppm"):
+            poppler_executable(directory, program)
         try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            server.jobs.close()
+            server = LocalServer(port, jobs_dir, directory, profiles)
+        except OSError as error:
+            if error.errno == errno.EADDRINUSE or getattr(error, "winerror", None) == 10048:
+                raise OSError(
+                    f"Port {port} is already in use. If Hermes is open, use its existing window. "
+                    "Otherwise stop the process using the port or choose another with --port."
+                ) from error
+            raise
+        with server:
+            address = f"http://127.0.0.1:{server.server_port}/"
+            LOGGER.info("Listening at %s with Poppler in %s", address, directory)
+            print(f"Hermes is running at {address}\nServer log: {log_path}", flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                server.jobs.close()
+    except (OSError, ValueError) as error:
+        LOGGER.exception("Hermes startup or server failure")
+        raise ValueError(f"{error}\nServer log: {log_path}") from error
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(level)
+        handler.close()

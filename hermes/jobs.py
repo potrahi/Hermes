@@ -1,4 +1,5 @@
 import json
+import logging
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ ARTIFACTS = {
     "review": ("review.json", "application/json", "-review.json"),
 }
 ACTIVE = {"queued", "running"}
+LOGGER = logging.getLogger(__name__)
 
 
 def timestamp():
@@ -50,6 +52,13 @@ def read_json(path):
 
 def attempt_directory(directory, job):
     return directory / job["id"] / f'attempt-{job["attempt"]}'
+
+
+def diagnostic_log(directory, job):
+    path = attempt_directory(directory, job) / "worker.log"
+    if job["status"] in ("failed", "interrupted") and path.is_file():
+        return path
+    return None
 
 
 def lock_directory(directory):
@@ -138,6 +147,8 @@ class Jobs:
                 pass
         if job["status"] == "completed":
             job = {**job, "downloads": {key: f'/api/jobs/{job["id"]}/download/{key}' for key in ARTIFACTS}}
+        if diagnostic_log(self.directory, job):
+            job = {**job, "diagnostic_log": f'/api/jobs/{job["id"]}/log'}
         return job
 
     def list(self):
@@ -231,7 +242,6 @@ class Jobs:
                     continue
                 job = self.update(job, status="running", stage="Starting the conversion worker", percent=2)
                 attempt = attempt_directory(self.directory, job)
-                attempt.mkdir()
                 args = [
                     sys.executable, "-m", "hermes.web_worker",
                     str(self.source_path(job)), str(attempt), str(self.profiles),
@@ -244,13 +254,16 @@ class Jobs:
                 if self.poppler_bin:
                     args.extend(("--poppler-bin", str(self.poppler_bin)))
                 try:
+                    attempt.mkdir()
                     with (attempt / "worker.log").open("wb") as log:
                         self.process = subprocess.Popen(
                             args, stdout=log, stderr=subprocess.STDOUT,
                             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                         )
-                except OSError:
-                    self.update(job, status="failed", stage="Conversion failed", error="The Python worker could not start.")
+                except OSError as error:
+                    LOGGER.exception("Could not start job %s attempt %s", job_id, job["attempt"])
+                    self.update(job, status="failed", stage="Conversion failed",
+                                error=f"The conversion worker could not start. {error}")
                     continue
                 process = self.process
             code = process.wait()
@@ -262,7 +275,11 @@ class Jobs:
                     self.update(job, status="completed", stage="Ready to download", percent=100)
                 else:
                     error_path = attempt / "error.json"
-                    error = read_json(error_path)["message"] if error_path.exists() else "The conversion worker stopped unexpectedly."
+                    try:
+                        error = read_json(error_path)["message"]
+                    except (OSError, ValueError, KeyError):
+                        error = f"The conversion worker stopped without producing all files (exit code {code})."
+                    LOGGER.error("Job %s attempt %s failed (exit code %s): %s", job_id, job["attempt"], code, error)
                     self.update(job, status="failed", stage="Conversion failed", error=error)
 
     def close(self):

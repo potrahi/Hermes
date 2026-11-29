@@ -64,6 +64,9 @@ function renderResult(job) {
   progress.value = job.percent;
   progress.hidden = !["queued", "running"].includes(job.status);
   showMessage("job-error", job.error || "");
+  const diagnosticLog = byId("diagnostic-log");
+  diagnosticLog.hidden = !job.diagnostic_log;
+  if (job.diagnostic_log) diagnosticLog.href = job.diagnostic_log;
   retry.hidden = !["failed", "interrupted"].includes(job.status);
   retry.disabled = retrying;
   byId("downloads").hidden = !job.downloads;

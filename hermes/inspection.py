@@ -105,14 +105,19 @@ def poppler_directory(directory: Path | None) -> Path:
 
 
 def run_poppler(directory: Path, program: str, *arguments: str) -> bytes:
-    executable = shutil.which(str(directory.resolve() / program))
-    if executable is None:
-        raise ValueError(f"Poppler's {program} was not found in {directory}.")
+    executable = poppler_executable(directory, program)
     result = subprocess.run([executable, *arguments], capture_output=True)
     if result.returncode:
         message = result.stderr.decode("utf-8", errors="replace").strip()
         raise ValueError(f"{program} failed: {message or f'exit code {result.returncode}'}")
     return result.stdout
+
+
+def poppler_executable(directory: Path, program: str) -> str:
+    executable = shutil.which(str(directory.resolve() / program))
+    if executable is None:
+        raise ValueError(f"Poppler's {program} was not found in {directory}.")
+    return executable
 
 
 def outline_entries(outline: ElementTree.Element, depth: int = 0):

@@ -16,6 +16,7 @@ Hermes will turn technical PDFs into reflowable EPUB 3.3 books for Apple Books. 
 | Done | 10. Convert the complete books | Two reflowable EPUBs with cover, front and back matter, cross-section navigation, original-page supplements, and review reports | All 1,214 source pages are indexed. Both EPUBs passed EPUBCheck without warnings, and their representative chapters match the reviewed sample headings, code, tables, and captions. |
 | Done | 11. Run local jobs from the browser | Local Python web service and a buildless HTML, CSS, and JavaScript interface | The Toolkit PDF completed through the local HTTP API, and an interrupted job completed after a server restart and retry. Browser automation could not complete the visual preview. |
 | Done | 12. Review and revise in the browser | Figure editor with source and EPUB panes, fingerprinted crop corrections, and revision history | Changed a Toolkit crop through the review API and verified the updated PNG and caption in the rebuilt EPUB. The previous EPUB remained intact. |
+| Done | 12a. Diagnose local failures | Windows startup instructions, actionable dependency and port errors, server log, and downloadable conversion diagnostics | Verify a missing Poppler directory, a busy port, and a failed conversion with a downloadable worker log. |
 | Next | 13. Extend the supported layouts | Page-selective OCR, multi-column reading order, and reviewable equation handling | Validate on new samples and rerun the two-book benchmark to catch regressions. |
 
 ## Benchmark pages

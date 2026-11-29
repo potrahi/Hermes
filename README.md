@@ -91,10 +91,23 @@ The full-book report inventories every PDF page and records blank pages, image-o
 ### Run the local browser interface
 
 ```powershell
+Set-Location 'E:\Projects\Hermes'  # Replace with your project directory if needed.
+python --version
 python -m hermes serve --poppler-bin "C:\Program Files\Calibre2\app\bin"
 ```
 
 Open `http://127.0.0.1:8765/` in a browser on the same computer. Choose or drop a PDF, then select **Convert to EPUB**. The app shows the progress of each job and provides the EPUB, PDF analysis, and review report when it completes. The browser uses plain HTML, CSS, and JavaScript. The server uses the Python standard library and the same Poppler tools as the CLI.
+
+Keep PowerShell open while using Hermes. The server prints its address and log path when ready. Press Ctrl+C in that terminal to stop it.
+
+| Symptom | What to check |
+| --- | --- |
+| `No module named hermes` | Run the command from the directory containing `README.md` and the `hermes` folder. |
+| `python` is unavailable or an older version | Hermes needs Python 3.11 or later. On Windows, try `py -3 --version` and use `py -3 -m hermes serve` with the same arguments if that command selects a compatible version. |
+| A Poppler executable is missing | Use the directory that contains `pdfinfo`, `pdftohtml`, and `pdftoppm` as `--poppler-bin`. The Calibre path above is specific to this Windows setup. Omit the flag if Poppler is on PATH. |
+| The port is already in use | Open the reported port if Hermes is already running. If another application uses it, add `--port 8766`. For a second Hermes instance, also set a different `--jobs-dir`. |
+
+Startup and server errors are recorded in `output/web-jobs/server.log` by default. The startup command also prints errors to PowerShell, including cases where the log directory cannot be written. Failed conversions show a short error and a **Download diagnostic log** link when the worker log is available. Each attempt retains its own `worker.log` under `output/web-jobs/<job-id>/attempt-<number>/`.
 
 Hermes saves uploads and job history in `output/web-jobs/` by default. After a server restart, use **Retry conversion** to restart an interrupted job from its saved PDF. A PDF that matches a profile fingerprint uses that profile automatically. The server looks for profile JSON files in `benchmarks/profiles/` by default. Set `--jobs-dir`, `--profiles-dir`, or `--port` to use other local settings.
 
