@@ -1,0 +1,50 @@
+# Hermes
+
+Hermes is a planned local application for converting technical PDFs into reflowable EPUB 3.3 for Apple Books on iPhone. The EPUB should retain the original reading order, chapter navigation, copyable code, usable tables, and legible diagrams as readers change the text size. The application, documentation, and code will use English. [Apple Books format support](https://help.apple.com/itc/booksassetguide/en.lproj/itcff6dc14a2.html) · [EPUB 3.3 specification](https://www.w3.org/TR/epub-33/)
+
+## Findings from the two source books
+
+Page numbers below are 1-based PDF file positions. Printed page numbers sometimes differ. The text counts measure pages on which Poppler extracted any text. The outline counts include nested bookmarks. Five source pages were rendered and inspected to check how their technical content is laid out.
+
+| Source PDF | Text and navigation | Representative test material |
+| --- | --- | --- |
+| Designing Data-Intensive Applications | 613 pages, extractable text on 591, 210 outline entries, untagged | Chapter 4 starts at PDF page 133. Page 138 has an indented JSON example, and page 139 has a MessagePack diagram with labels and a Thrift snippet. Chapter 3, page 113 (printed 91), has a three-column comparison table and a footnote. |
+| The Data Warehouse Toolkit, 3rd Edition | 601 pages, extractable text on 587, 548 outline entries, untagged | Chapter 3 starts at PDF page 105. Page 117 (printed 81) has a ten-column date table and a note. Page 131 (printed 95) has a schema diagram and two tabular results. These pages have running heads and visible print marks. Extracted prose in this chapter contains ligatures such as `ﬁ` and `ﬂ`. |
+
+Both PDFs are good inputs for a native-text prototype. Pages without extracted text still need classification as blank, artwork, or needing OCR. The useful bookmarks make chapter boundaries available, but their hierarchy and link destinations need checking against headings. PDF metadata can also require correction. The Toolkit PDF, for example, lists a website in its Author field.
+
+### Calibre baseline
+
+Default `ebook-convert` in Calibre 9.9.0 produced EPUB 2 files with 210 and 548 navigation entries, respectively. Neither file contained semantic code blocks or tables. In Designing Data-Intensive Applications, the JSON example and the comparison table became ordinary paragraphs. In the Toolkit, the retail schema labels survived as text, while their visual relationships were lost. Calibre also attempted to split at body text that looked like a chapter heading. Compare Hermes against this baseline for structure and fidelity. The baseline was inspected in the EPUB markup. Device rendering remains a separate check. [Calibre PDF conversion documentation](https://manual.calibre-ebook.com/conversion.html#convert-pdf-documents)
+
+## Conversion workflow
+
+1. **Analyze the PDF.** Inventory page geometry, text coverage, font families and sizes, bookmarks, links, recurring header and footer positions, and candidate layout changes. Flag pages that need review and show the underlying evidence. Detect chapter boundaries from bookmarks and visible headings, then confirm where front matter, body, and back matter begin.
+2. **Reconstruct the book.** Store a typed representation of chapters, paragraphs, headings, lists, code, figures, tables, notes, and links. Give each block a stable ID and retain source page and bounding box references. Join split paragraphs and remove line-end hyphenation only when justified by the source. Apply verified prose ligature normalization to text blocks and preserve code whitespace and characters.
+3. **Review uncertain content.** Compare the source PDF with reconstructed content. Save book-specific overrides for metadata, reading order, page ornaments, table boundaries, or figure crops in a separate project file tied to the PDF fingerprint. Reuse common rules between titles. Keep unresolved blocks visible in the report with their source locations.
+4. **Export and validate.** Write a reflowable EPUB with a navigable table of contents, ordered chapters, relative typography, internal links, and responsive figures. Add meaningful alternative text and keep captions connected to their figures. Preserve printed-page anchors where the mapping is reliable. Run EPUBCheck and report any issues with the exported file. [Apple Books Asset Guide](https://help.apple.com/itc/booksassetguide/en.lproj/static.html) · [EPUB Accessibility 1.1](https://www.w3.org/TR/epub-a11y/) · [EPUBCheck](https://w3c.github.io/epubcheck/releases/)
+
+### Handling technical content
+
+| Content | Export approach | Fidelity check |
+| --- | --- | --- |
+| Code and command lines | Use native `<pre><code>`, preserve syntax and indentation, and test the presentation of long lines in Apple Books. | Copy examples back out and compare characters and leading spaces with the source. |
+| Tables | Rebuild verified cells as HTML tables with headers. For unresolved layouts, retain a legible crop and flag it for review. | Check the caption, row and column relationships, values, and usability on a narrow screen. |
+| Figures and diagrams | Use a good-quality original image where available, or render a region of the PDF with the labels and lines intact. | Compare labels, arrows, and captions to the original, including when enlarged. |
+| Equations | Use MathML for verified expressions and a crop with a reviewed description where reconstruction is uncertain. | Check symbols, grouping, indices, and reading order. |
+| Headings and notes | Map PDF destinations to chapter and section anchors. Keep footnote links and return links where the source relationship is clear. | Follow the table of contents and a sample of links in Apple Books. |
+
+## Implementation plan
+
+The [project roadmap](PLAN.md) breaks these milestones into deliverables with acceptance criteria and tracks their status.
+
+1. **Build the inspector and one-chapter exports.** Prototype the pipeline as a Python command-line tool so the same inputs and settings can be rerun. Start with `pdfplumber` for text geometry and table candidates and `pypdfium2` for page and region rendering. Produce an analysis report and an EPUB for Chapter 4 of Designing Data-Intensive Applications (PDF pages 133–172) and Chapter 3 of The Data Warehouse Toolkit (PDF pages 105–146). Add page 113 of the first book as a standalone table and footnote test. [pdfplumber](https://github.com/jsvine/pdfplumber) · [pypdfium2](https://pypdfium2.readthedocs.io/en/stable/readme.html)
+2. **Convert both complete books.** Verify chapter and front/back matter boundaries, cover, complete navigation, recurring page ornaments, and each flagged region. Save reusable book profiles and compare the full conversions against the reviewed chapter samples. Measure whether every source page is accounted for and inspect the EPUB on an iPhone.
+3. **Build the local browser interface.** Use the same Python engine behind a local FastAPI service. The interface should open a PDF, show analysis and progress, let the reader compare flagged PDF regions with the reconstructed chapter, accept corrections and reruns, and export the EPUB with its validation report. Keep long-running conversions in a separate local process and persist their status for recovery. [FastAPI background task guidance](https://fastapi.tiangolo.com/tutorial/background-tasks/#caveat)
+4. **Extend coverage after the two-book benchmark.** Add page-selective OCR for missing or unusable text layers, then test multi-column layouts, more complex tables, and equations against additional books.
+
+## Acceptance for the first prototype
+
+- Both sample EPUBs pass EPUBCheck for EPUB 3.3. Review and record any warnings.
+- Each sample chapter has the expected section order, working navigation, and selectable prose. All reviewed code, table cells, and figure labels agree with the source. The report identifies unresolved blocks by PDF page and region.
+- On a physical iPhone, Apple Books opens the sample EPUBs. Check navigation, search, large text, light and dark themes, code copy and paste, wide tables, and figure zoom. Record the iOS version and any rendering differences so they can be reproduced.

@@ -1,0 +1,6 @@
+/books/
+/output/
+/tmp/
+*.epub
+__pycache__/
+/.venv/

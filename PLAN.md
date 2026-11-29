@@ -1,0 +1,26 @@
+# Hermes project roadmap
+
+Hermes will turn technical PDFs into reflowable EPUB 3.3 books for Apple Books. Use the two local books as benchmarks. Keep the engine, documentation, and interface in English. Verify each small step and record it in a Git commit before starting the next one.
+
+| Status | Step | Deliverable | Acceptance |
+| --- | --- | --- | --- |
+| Done | 01. Establish the project baseline | English roadmap, source-book assessment, Calibre comparison, Git history, and ignore rules | Git tracks project files while local source books and generated EPUBs stay outside history. |
+| In progress | 02. Inspect PDFs | Python CLI that reports metadata, PDF fingerprint, page geometry, text coverage, links, fonts, and nested bookmarks | Run on both books. Page and bookmark counts agree with the earlier survey, and pages without text are identified by PDF page number. |
+| Planned | 03. Profile page layouts | Report repeated page furniture, likely chapter headings, font patterns, and layout changes with page coordinates | Review representative pages from both books, including chapter starts, running heads, and diagram pages. Ambiguous cases are flagged. |
+| Planned | 04. Reconstruct prose | A document model with stable block IDs and PDF page/region references, plus an HTML view of headings, paragraphs, lists, and inline emphasis | Read continuous prose in both sample chapters. Verify paragraph joins and hyphenation across page breaks. |
+| Planned | 05. Preserve code and links | Copyable code blocks, inline code, chapter anchors, and footnote links | Compare the JSON and Thrift examples with the PDF, including whitespace and syntax. Follow sample chapter and footnote links. |
+| Planned | 06. Preserve tables and diagrams | Reconstructed HTML tables where cell relationships are recoverable, plus region crops and captions for diagrams and uncertain tables | Verify the comparison table in the first book and the Toolkit date table and retail schema against the source. |
+| Planned | 07. Apply reusable book corrections | Editable, fingerprinted local profiles for heading overrides, metadata corrections, crop bounds, and explicit review decisions | Reruns reproduce the same corrections and report any unresolved blocks by page and region. |
+| Planned | 08. Export sample EPUBs | Reflowable EPUB 3.3 for each sample chapter, with ordered chapters, responsive styles, and navigation | Both packages pass EPUBCheck. Links, tables, code, and figures are present in the exported files. |
+| Planned | 09. Check Apple Books on iPhone | A recorded reading test and fixes for any visible issues | Check opening, contents, search, larger type, light and dark themes, code copy, and table and figure zoom on a physical iPhone. |
+| Planned | 10. Convert the complete books | Two full EPUBs with cover, front and back matter, working navigation, and review reports | Account for all source pages. Both EPUBs pass EPUBCheck and representative chapters agree with the reviewed samples. |
+| Planned | 11. Run local jobs from the browser | Local Python web service with upload, job progress, and downloadable analysis and EPUB | A book can run through the pipeline from the browser and an interrupted job has a recoverable status. |
+| Planned | 12. Review and revise in the browser | Side-by-side PDF region and reconstructed content, saved corrections, and re-export | Correct a flagged table or crop, rerun, and verify the change in the exported EPUB. |
+| Planned | 13. Extend the supported layouts | Page-selective OCR, multi-column reading order, and reviewable equation handling | Validate on new samples and rerun the two-book benchmark to catch regressions. |
+
+## Benchmark pages
+
+Page numbers are 1-based PDF file positions.
+
+- Designing Data-Intensive Applications, Chapter 4, pages 133–172. Inspect the code and diagram on pages 138–139. Use page 113 as an additional test for the comparison table and footnote.
+- The Data Warehouse Toolkit, 3rd Edition, Chapter 3, pages 105–146. Inspect the date table and retail schema on pages 117 and 131.
