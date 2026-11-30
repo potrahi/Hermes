@@ -198,3 +198,14 @@ Poppler reports the Inmon PDF as untagged. The file still exposes individual vec
 The full EPUB comparison found no removed or resized previously applied crops. Each new crop had a matching printed figure label and an embedded PNG. Visual checks covered the three recovered reference figures and 12 further figures across the two books. Every unresolved caption kept a working link to an original page in the EPUB. The candidate totals reflect figures identified by Hermes and are not a manual inventory of the books.
 
 The reference suite grew from 21 to 24 of 24 passes with and without saved profiles, with zero extras. Inmon Figures 1.1 and 2.26 covered 99.6% and 99.3% of their reference regions. Toolkit Figure 7-1 covered 99.6%. These are known diagnostic cases in the regression comparison. Both full EPUBs and both sample EPUBs passed EPUBCheck. The remaining book-wide misses include low-confidence matches, ambiguous alternatives, text conflicts, and absent visual detections. Caption-first discovery on a fresh set of examples remains open.
+
+### Searching above the printed caption
+
+The fallback searches for neighboring PDF objects above a detected caption. Prose, other captions, column boundaries, and existing crops limit the search region. It can join nearby drawing groups into a single figure. When no usable drawing groups or embedded images are present, a compact group of distinctly typeset text can supply the crop. Spot checks found both panels in Toolkit Figures 1-1 and 5-7 and all three panels in Figure 4-6. Inmon Figures 1.9 and 4.1 came from typeset regions with no usable drawing group.
+
+| Full book | Figure candidates | Applied before → after | Still unresolved |
+| --- | ---: | ---: | ---: |
+| Building the Data Warehouse | 230 | 159 → 226 | 4 |
+| The Data Warehouse Toolkit | 203 | 152 → 184 | 19 |
+
+All previously embedded crops kept their bounds. Each of the 99 additions had a matching figure label and packaged PNG. No extra crops appeared on the annotated pages, and all 24 existing reference figures passed. The rendered comparisons above were sampled outside the original reference set. They test the new modes without counting the benchmark as a complete inventory of either book.

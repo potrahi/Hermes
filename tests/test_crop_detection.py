@@ -8,7 +8,7 @@ from xml.etree.ElementTree import fromstring
 from hermes.crop_boundaries import extend_edge
 from hermes.crop_detection import (
     CropDetector, Detection, add_automatic_crops, assign_crops, boundary_candidates, choose_crop, panel_groups,
-    complete_label_frame, recover_drawing_crop, repair_edges,
+    complete_label_frame, recover_drawing_crop, repair_edges, search_pdf_objects, search_typeset_figure,
 )
 from hermes.figure_discovery import drawing_groups, figure_candidates, page_frame, pdf_box
 from hermes.profiles import BookProfile
@@ -130,6 +130,26 @@ class CropDetectionTests(unittest.TestCase):
         self.assertIsNone(recover_drawing_crop(match, CAPTION, [drawing], blocked, []))
         competing = ([], PAGE, [*caption_boxes, (65, 64, 280, 70)], (), [], [], [])
         self.assertIsNone(recover_drawing_crop(match, CAPTION, [drawing], competing, []))
+
+    def test_caption_search_keeps_two_panels_and_stops_at_prose(self):
+        shapes = [(62, 125, 315, 160), (64, 180, 313, 220), (60, 30, 315, 62)]
+        caption_boxes = [CAPTION["bbox_pt"]]
+        context = ([], PAGE, caption_boxes, (), [], [(60, 72, 325, 92)], [])
+        result = search_pdf_objects(CAPTION, shapes, context, [])
+        self.assertEqual(result.box, (60, 123, 317, 222))
+        self.assertIn("caption_pdf_objects", result.sources)
+        self.assertIsNone(search_pdf_objects(CAPTION, shapes, context, [(60, 176, 320, 230)]))
+
+    def test_caption_search_recovers_a_typeset_figure_without_model_shapes(self):
+        coords = [(x, y, x+70, y+8) for x in (65, 160) for y in (172, 184, 196, 208)]
+        text = [SimpleNamespace(font=("Small", 9), evidence=lambda box=box: {"bbox_pt": box}) for box in coords]
+        body = {"family": "Body", "size_pt": 11}
+        context = ([], PAGE, [CAPTION["bbox_pt"]], (), coords, [], [])
+        result = search_typeset_figure(CAPTION, text, body, context, [])
+        self.assertEqual(result.box, (63, 170, 232, 218))
+        self.assertEqual(result.sources, ("caption_typeset",))
+        text[-1].font = ("Body", 11)
+        self.assertIsNone(search_typeset_figure(CAPTION, text, body, context, []))
 
     def test_raster_edge_stops_at_blank_gutter_and_ignores_separated_prose(self):
         projection = [True, True, False, False, False, True, True, False, True, True, True]

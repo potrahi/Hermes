@@ -32,7 +32,8 @@ class Detection:
 
     @property
     def confirmed_boundary(self):
-        return bool({"panel_group", "internal_label", "caption_geometry"}.intersection(self.sources)) or (
+        return bool({"panel_group", "internal_label", "caption_geometry", "caption_pdf_objects",
+                     "caption_typeset"}.intersection(self.sources)) or (
             "layout_table" in self.sources and "focused_model" in self.sources
         ) or (
             "pdf_image" in self.sources and ("pdf_drawing" in self.sources or self.score >= 0.60)
@@ -435,6 +436,82 @@ def recover_drawing_crop(match, caption, drawings, context, obstacles):
     return best if all(similar_boxes(best.box, candidate.box) for candidate in candidates) else None
 
 
+def search_pdf_objects(caption, drawings, context, obstacles):
+    _, geometry, caption_boxes, bands, spans, prose, images = context
+    bounds = caption_box(caption)
+    column = column_at(bounds, bands)
+    if bands and column is None:
+        return None
+    separators = [box for box in (*caption_boxes, *prose, *obstacles) if column_at(box, bands) == column]
+    top = max((box[3] for box in separators if box[3] <= bounds[1]), default=0)
+    available = [(tuple(box), kind) for boxes, kind in ((images, "pdf_image"), (drawings, "pdf_drawing"))
+                 for box in boxes if top <= box[1] < box[3] <= bounds[1] and column_at(box, bands) == column]
+    seeds = [entry for entry in available if caption_distance(entry[0], bounds) <= 20]
+    if not seeds:
+        return None
+    chosen = set(seeds[:1])
+    while attached := {entry for entry in available if entry not in chosen
+                       and any(adjacent_panels(entry[0], other[0]) or near(entry[0], other[0], 3) for other in chosen)}:
+        chosen.update(attached)
+    if any(seed not in chosen for seed in seeds):
+        return None
+    parts = [entry[0] for entry in chosen]
+    box = (min(b[0] for b in parts), min(b[1] for b in parts), max(b[2] for b in parts), max(b[3] for b in parts))
+    if any(other != bounds and caption_distance(box, other) <= caption_distance(box, bounds) + 12
+           for other in caption_boxes):
+        return None
+    # Diagram labels can sit just outside a vector frame. Keep nearby text
+    # only inside the caption's search band and away from body prose.
+    near_box = expand_box(box, geometry, 14)
+    for span in spans:
+        if (span[1] >= top and span[3] <= bounds[1] and panel_inside(span, near_box)
+                and not any(intersects(span, other) for other in separators)):
+            box = envelope(box, span)
+    sources = ("caption_pdf_objects", *sorted({kind for _, kind in chosen}))
+    candidate = padded_crop(Detection(box, 0, sources), geometry, [*caption_boxes, *prose])
+    if (candidate.box[1] < top or any(intersects(candidate.box, other) for other in caption_boxes)
+            or crop_problem(candidate, obstacles, spans, prose, images)):
+        return None
+    return candidate
+
+
+def search_typeset_figure(caption, text, body_font, context, obstacles):
+    _, geometry, caption_boxes, bands, spans, prose, images = context
+    bounds = caption_box(caption)
+    column = column_at(bounds, bands)
+    if not body_font or (bands and column is None):
+        return None
+    small = []
+    separators = [*caption_boxes, *obstacles, *prose]
+    for span in text:
+        box = tuple(span.evidence()["bbox_pt"])
+        if box[3] > bounds[1] or column_at(box, bands) != column:
+            continue
+        if not span.font or span.font[1] > body_font["size_pt"] - 1.5:
+            separators.append(box)
+        elif box[1] >= geometry["height_pt"] * .08:
+            small.append(box)
+    top = max((box[3] for box in separators if box[3] <= bounds[1] and column_at(box, bands) == column), default=0)
+    band = []
+    boundary = bounds[1]
+    for box in sorted(small, key=lambda item: item[3], reverse=True):
+        if box[1] < top:
+            continue
+        if boundary - box[3] > (34 if band else 25):
+            break
+        band.append(box)
+        boundary = min(boundary, box[1])
+    if len(band) < 6 or len({round(box[1] / 3) for box in band}) < 4:
+        return None
+    box = (min(b[0] for b in band), min(b[1] for b in band), max(b[2] for b in band), max(b[3] for b in band))
+    candidate = padded_crop(Detection(box, 0, ("caption_typeset",)), geometry, separators)
+    if (caption_distance(box, bounds) > 25 or (column is not None and column_at(candidate.box, bands) != column)
+            or any(intersects(candidate.box, other) for other in separators)
+            or crop_problem(candidate, obstacles, spans, prose, images)):
+        return None
+    return candidate
+
+
 def retry_window(match, caption, geometry, caption_boxes, bands):
     width, height = geometry["width_pt"], geometry["height_pt"]
     bounds = caption_box(caption)
@@ -678,10 +755,16 @@ def add_automatic_crops(prepared, detector, progress):
                 refined, attempt = retry_crop(detector, prepared, page, label, match, result["reason"], context,
                                               tables, table_captions, repair)
                 result["retry"] = attempt
-                if refined is None and match and result["reason"] in ("low_confidence", "crosses_extracted_text"):
+                if refined is None and result["reason"] != "shared_detection":
                     obstacles = [region.box for region in prepared.regions.get(page, ())]
                     obstacles.extend(other.box for name, _, other, _ in proposals if name != label and other)
-                    refined = recover_drawing_crop(match, caption, drawings, context, obstacles)
+                    if match and result["reason"] in ("low_confidence", "crosses_extracted_text"):
+                        refined = recover_drawing_crop(match, caption, drawings, context, obstacles)
+                    if refined is None:
+                        refined = search_pdf_objects(caption, drawings, context, obstacles)
+                    if refined is None and not drawings and not images and result["reason"] == "no_matching_detection":
+                        refined = search_typeset_figure(caption, text, report["layout"].get("typical_body_font"),
+                                                        context, obstacles)
                 if refined:
                     record_crop(result, refined, caption_description(label, caption))
                     result.pop("reason")
