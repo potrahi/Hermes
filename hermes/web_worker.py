@@ -21,8 +21,8 @@ def main():
     parser.add_argument("--crop-model", type=Path)
     args = parser.parse_args()
 
-    def progress(stage, percent):
-        write_json(args.attempt / "progress.json", {"stage": stage, "percent": percent})
+    def progress(stage, percent, **details):
+        write_json(args.attempt / "progress.json", {"stage": stage, "percent": percent, **details})
 
     try:
         with args.source.open("rb") as document:
@@ -38,7 +38,8 @@ def main():
         book["source"]["filename"] = args.filename
         if "title" not in book["metadata"]:
             book["title"] = Path(args.filename).stem
-        progress("Packaging EPUB", 95)
+        crop_error = book["review"].get("automatic_crops", {}).get("error")
+        progress("Packaging EPUB", 95, crop_error=crop_error)
         write_book_epub(book, args.attempt / "book.epub")
         write_json(args.attempt / "analysis.json", book["analysis"])
         write_json(args.attempt / "review.json", book["review"])

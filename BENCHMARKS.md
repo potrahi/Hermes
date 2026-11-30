@@ -97,3 +97,9 @@ The uncaptioned control now appears between the two source paragraphs. On Fundam
 | With saved profiles | 12 / 13 | 6 / 11 | 6 | 0 | 0 |
 
 Keeping the safe margins on each edge independently brought both Fundamentals figures on pages 120 and 121 above the coverage threshold. The focused retry recovered a weak match in a controlled test. In the book sample, every retried reference figure remained unresolved because of low confidence, overlapping text, or no matching detection in the focused window. The Toolkit slice kept a source-page link for its unresolved Figure 3-13, and the review report recorded both attempts. EPUBCheck passed the Fundamentals and Toolkit slice exports with no errors or warnings.
+
+### Upload and CLI integration after 15f
+
+Converted a two-page Toolkit extract containing the retail sales schema and paired weekly sales reports. Used a fingerprinted profile containing only the previously reviewed Figure 3-13 crop. The browser upload API automatically loaded the profile, and the CLI used the same profile with `--profile`. Both paths picked up the installed model by default and applied Figure 3-12 automatically. The upload API exposed the EPUB and review report on its first attempt, with no crop edits or rebuilds.
+
+Repeating both conversions with an explicit missing model directory preserved the Figure 3-13 correction and linked the original page for Figure 3-12. The review report recorded `model_unavailable`, and the finished browser job exposed the downloadable diagnostic log. All four EPUBs passed EPUBCheck 5.3.0 with no errors or warnings. Browser UI automation could not verify the visible controls, so the upload and download checks used the same HTTP endpoints as the interface.

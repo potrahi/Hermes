@@ -56,7 +56,7 @@ def attempt_directory(directory, job):
 
 def diagnostic_log(directory, job):
     path = attempt_directory(directory, job) / "worker.log"
-    if job["status"] in ("failed", "interrupted") and path.is_file():
+    if (job["status"] in ("failed", "interrupted") or job.get("crop_error")) and path.is_file():
         return path
     return None
 
@@ -275,7 +275,12 @@ class Jobs:
                 if self.closed:
                     self.update(job, status="interrupted", stage="Conversion interrupted")
                 elif code == 0 and all((attempt / file).is_file() for file, _, _ in ARTIFACTS.values()):
-                    self.update(job, status="completed", stage="Ready to download", percent=100)
+                    try:
+                        crop_error = read_json(attempt / "progress.json").get("crop_error")
+                    except (OSError, ValueError):
+                        crop_error = None
+                    self.update(job, status="completed", stage="Ready to download", percent=100,
+                                crop_error=crop_error)
                 else:
                     error_path = attempt / "error.json"
                     try:

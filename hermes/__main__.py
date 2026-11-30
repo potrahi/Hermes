@@ -5,7 +5,7 @@ from pathlib import Path
 from xml.etree.ElementTree import ParseError
 
 from .book import build_book
-from .crop_detection import CropDetector
+from .crop_detection import CropDetector, configured_crop_model
 from .epub import write_book_epub, write_epub
 from .inspection import inspect_pdf
 from .preview import build_preview, render_preview, serialize_preview
@@ -48,7 +48,7 @@ def main():
             if not 0 <= arguments.port <= 65535:
                 raise ValueError("The port must be between 0 and 65535.")
             serve(arguments.port, arguments.jobs_dir, arguments.poppler_bin, arguments.profiles_dir.resolve(),
-                  arguments.crop_model)
+                  configured_crop_model(arguments.crop_model))
             return
         if arguments.command == "inspect":
             report = inspect_pdf(arguments.pdf, arguments.poppler_bin, include_layout=arguments.layout)
@@ -64,10 +64,11 @@ def main():
                 ):
                     raise ValueError("--review-output needs a separate .json destination for a full book.")
                 if arguments.full:
+                    crop_model = configured_crop_model(arguments.crop_model)
                     book = build_book(
                         arguments.pdf, poppler_bin=arguments.poppler_bin,
                         region_file=arguments.regions, profile_file=arguments.profile,
-                        crop_detector=CropDetector(arguments.crop_model) if arguments.crop_model else None,
+                        crop_detector=CropDetector(crop_model) if crop_model else None,
                     )
                     write_book_epub(book, arguments.output)
                     if arguments.review_output:

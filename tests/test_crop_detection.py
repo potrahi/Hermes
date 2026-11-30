@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -5,7 +6,9 @@ from unittest.mock import Mock, patch
 from xml.etree.ElementTree import fromstring
 
 from hermes.crop_boundaries import extend_edge
-from hermes.crop_detection import Detection, add_automatic_crops, assign_crops, boundary_candidates, choose_crop
+from hermes.crop_detection import (
+    CropDetector, Detection, add_automatic_crops, assign_crops, boundary_candidates, choose_crop,
+)
 from hermes.figure_discovery import drawing_groups, figure_candidates, page_frame, pdf_box
 from hermes.profiles import BookProfile
 from hermes.regions import Region
@@ -109,6 +112,22 @@ class CropDetectionTests(unittest.TestCase):
         })
         self.assertEqual(item["boundary_sources"], ("focused_model",))
         self.assertEqual(source.regions[2][0].box, (59, 78, 312, 228))
+
+    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False)}, []))
+    def test_missing_model_files_leave_caption_available_for_source_fallback(self, geometry):
+        source = SimpleNamespace(
+            source=Path("book.pdf"), poppler_bin=None, regions={}, profile=BookProfile(), fonts={},
+            pages=[None, fromstring('<page number="2" />')],
+            report={"pages": [PAGE, PAGE], "layout": {"pages": [{"page": 2, "caption_candidates": [CAPTION]}]}},
+        )
+        with tempfile.TemporaryDirectory() as folder, self.assertLogs("hermes.crop_detection", "WARNING"):
+            add_automatic_crops(source, CropDetector(Path(folder)), Mock())
+        result = source.report["automatic_crops"]
+        self.assertIn("model files are missing", result["error"])
+        self.assertEqual(result["items"], [{
+            "page": 2, "caption": "Figure 1-1", "status": "needs_review", "reason": "model_unavailable",
+        }])
+        self.assertEqual(source.regions, {})
 
     @patch("hermes.crop_detection.document_geometry")
     def test_discovery_runs_on_unlabelled_art_and_skips_text_only_pages(self, geometry):

@@ -116,6 +116,7 @@ def page_inventory(prepared, blocks, sections):
     for entry in automatic.get("discovery", {}).get("pages", []):
         if "figure_caption" not in entry["signals"] and any(
             "pdf_image" in candidate["sources"] or candidate.get("model_confidence", 0) >= 0.75
+            or (automatic.get("error") and "pdf_drawing" in candidate["sources"])
             for candidate in entry["candidates"]
         ):
             fallback.setdefault(entry["page"], "unmatched_illustration")

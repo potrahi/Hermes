@@ -2,15 +2,34 @@ import base64
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_STORED, ZipFile
 
-from hermes.book import blank_raster, book_sections, insert_page_markers
+from hermes.book import Section, blank_raster, book_sections, insert_page_markers, page_inventory
 from hermes.epub import write_book_epub, write_epub
 from hermes.prose import Run
 
 
 class EpubTests(unittest.TestCase):
+    def test_captionless_drawing_page_is_preserved_when_model_fails(self):
+        automatic = {
+            "error": "Model unavailable",
+            "discovery": {"pages": [{
+                "page": 2, "signals": ["pdf_drawing"], "candidates": [{"sources": ["pdf_drawing"]}],
+            }]},
+        }
+        prepared = SimpleNamespace(report={
+            "automatic_crops": automatic, "pages_without_text": [], "layout": {"pages": [{"page": 2, "flags": []}]},
+        })
+        blocks = [{"kind": "paragraph", "runs": [Run("Chapter text")], "source_regions": [{"page": 2}]}]
+        sections = [Section("A chapter", 2, 2, 0)]
+        inventory = page_inventory(prepared, blocks, sections)
+        self.assertEqual(inventory[2]["fallback_reason"], "unmatched_illustration")
+        self.assertEqual(insert_page_markers(blocks, sections[0], inventory)[0]["original"], "source-0002.xhtml")
+        del automatic["error"]
+        self.assertEqual(page_inventory(prepared, blocks, sections)[2]["status"], "reflowed")
+
     def test_sparse_trim_marks_are_blank_but_central_ink_is_preserved(self):
         image = bytearray(b"\xff" * 10000)
         image[3] = 0

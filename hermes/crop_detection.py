@@ -4,6 +4,7 @@ import math
 import os
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Lock
 
 from .crop_boundaries import refine_scan_candidates
@@ -16,6 +17,7 @@ from .regions import Region, intersects, render_crop_png
 LOGGER = logging.getLogger(__name__)
 MODEL_NAME = "PP-DocLayout-S"
 MODEL_FILES = ("inference.json", "inference.pdiparams", "inference.yml")
+DEFAULT_MODEL = Path(__file__).resolve().parent.parent / "models" / MODEL_NAME
 IMAGE_LABELS = {"figure", "image", "chart"}
 AUTO_CONFIDENCE = 0.75
 SUGGEST_CONFIDENCE = 0.40
@@ -32,20 +34,22 @@ class Detection:
         return "pdf_image" in self.sources and ("pdf_drawing" in self.sources or self.score >= 0.60)
 
 
-def check_model_dir(directory):
-    directory = directory.resolve()
-    if any(not (directory / name).is_file() for name in MODEL_FILES):
-        raise ValueError(f"PP-DocLayout-S model files are missing from {directory}. See the setup steps in the README.")
-    return directory
+def configured_crop_model(directory):
+    if directory is not None:
+        return directory
+    return DEFAULT_MODEL if DEFAULT_MODEL.is_dir() else None
 
 
 class CropDetector:
     def __init__(self, directory):
-        self.directory = check_model_dir(directory)
+        self.directory = directory.resolve()
         self.lock = Lock()
         self.model = None
 
     def detect(self, source, page, geometry, poppler_bin):
+        if self.model is None and any(not (self.directory / name).is_file() for name in MODEL_FILES):
+            raise ValueError(f"{MODEL_NAME} model files are missing from {self.directory}. "
+                             "See the setup steps in the README.")
         data = render_pdf_page(source, page, poppler_bin, scale=1300)
         return self.detect_image(data, (0, 0, geometry["width_pt"], geometry["height_pt"]), page)
 

@@ -173,10 +173,10 @@ Use this method for equations on their own line. Select the entire expression. A
 
 ### Suggest and apply figure crops locally
 
-On Windows, run `./scripts/install-crop-model.ps1` from PowerShell in the project directory. The setup installs the CPU runtime into `.venv` and downloads the pinned PP-DocLayout-S model into `models/PP-DocLayout-S/`. The weights are about 4.8 MB. The Python runtime and its dependencies require additional disk space. [PP-DocLayout-S model card](https://huggingface.co/PaddlePaddle/PP-DocLayout-S)
+On Windows, run `./scripts/install-crop-model.ps1` once from PowerShell in the project directory. The setup installs the CPU runtime into `.venv` and downloads the pinned PP-DocLayout-S model into `models/PP-DocLayout-S/`. Browser conversions and full CLI exports use this local model automatically after setup. Use `--crop-model` to select a different local model directory. [PP-DocLayout-S model card](https://huggingface.co/PaddlePaddle/PP-DocLayout-S)
 
 ```powershell
-.venv/Scripts/python.exe -m hermes serve --poppler-bin "C:\Program Files\Calibre2\app\bin" --crop-model models/PP-DocLayout-S
+.venv/Scripts/python.exe -m hermes serve --poppler-bin "C:\Program Files\Calibre2\app\bin"
 ```
 
 Upload a PDF as usual. Hermes inspects PDF image objects and groups nearby drawing paths, then runs PP-DocLayout-S on pages with likely artwork, a figure caption, or scan content. It combines near-duplicate candidates and filters outer-margin decorations. The **Review report** records these candidates under `automatic_crops.discovery`, with source coordinates and the evidence that produced each one. The source PDF and the page images stay on the computer.
@@ -187,7 +187,9 @@ Hermes assigns images to captions one-to-one on each page, using distance, horiz
 
 Before inserting a captioned figure, Hermes checks for clipping against embedded image bounds, overlapping prose, and duplicate crops. If the first match cannot be confirmed, Hermes reruns the detector once on a higher-resolution window around the figure or caption. It adds the crop only if the new match passes the same checks. For unresolved captions, the EPUB links to the original PDF page and the review report records both attempts under `automatic_crops.items`.
 
-Open a conversion and select **Review crops → Suggest crop** to preview a proposed rectangle for a figure with a detected caption. Adjust the rectangle or description and click **Save and rebuild EPUB** to store a reviewed correction. The crop editor also lists automatically inserted uncaptioned images for manual corrections. For a noninteractive CLI conversion use `export --full --crop-model models/PP-DocLayout-S` with the usual arguments.
+When the configured model cannot load or process a page, Hermes finishes preparing the EPUB with saved corrections and source-page links for illustrations it cannot crop safely. The browser keeps the download available and shows the model warning and diagnostic log. Full CLI exports print the warning to standard error. Use `--review-output` to save the figure decisions and the model error with a CLI export.
+
+Open a conversion and select **Review crops → Suggest crop** to preview a proposed rectangle for a figure with a detected caption. Adjust the rectangle or description and click **Save and rebuild EPUB** to store a reviewed correction. The crop editor also lists automatically inserted uncaptioned images for manual corrections.
 
 ## Conversion workflow
 
