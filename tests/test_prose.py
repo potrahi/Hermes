@@ -31,6 +31,38 @@ class ProseRegressionTests(unittest.TestCase):
         self.assertTrue(is_running_label("xii", (430, 18, 460, 28), 660))
         self.assertFalse(is_running_label("xiv | Preface", (70, 320, 172, 334), 660))
         self.assertFalse(is_running_label("Contents", (70, 18, 250, 28), 660))
+        self.assertTrue(is_running_label("X I I I", (420, 609, 432, 621), 661, small_type=True))
+        self.assertTrue(is_running_label("xiv | Preface", (72, 610, 123, 621), 661, small_type=True))
+        self.assertFalse(is_running_label("X I I I", (70, 320, 172, 334), 660, small_type=True))
+        self.assertFalse(is_running_label("D", (70, 610, 90, 621), 661, small_type=True))
+
+    def test_list_items_consume_all_leading_bullets_but_keep_inline_symbols(self):
+        page = fromstring("""<page number="2" width="500" height="660">
+          <text left="80" top="80" width="5" height="10" font="0">•</text>
+          <text left="80" top="80" width="5" height="10" font="0">•</text>
+          <text left="90" top="80" width="160" height="10" font="0"><b>First item</b></text>
+          <text left="80" top="103" width="190" height="10" font="0">■■ Second item with • inside.</text>
+          <text left="80" top="126" width="175" height="10" font="0">1. Numbered item.</text>
+        </page>""")
+        layout = {"heading_candidates": [], "caption_candidates": [], "margin_candidates": [],
+                  "body_horizontal_bounds_pt": [72, 430]}
+        rows = page_rows(page, {"0": ("Serif", 11)}, layout, 11)[(0, 0)]
+        blocks = []
+        assemble_blocks(blocks, classify_rows(rows, 2, 660, layout, None, 11, 0, None), layout, 11, set())
+        html = fromstring("<main>" + render_blocks(blocks, image_sources={}) + "</main>")
+        self.assertEqual(["".join(li.itertext()) for li in html.findall(".//li")],
+                         ["First item", "Second item with • inside.", "Numbered item."])
+        self.assertEqual(html.find("./ul/li/strong").text, "First item")
+        self.assertEqual(html.find("./ol/li").get("value"), "1")
+
+    def test_outdented_paragraph_on_the_next_page_clears_the_list(self):
+        layout = {"body_horizontal_bounds_pt": [72, 432]}
+        blocks = []
+        item = Line(20, (81, 573, 399, 584), 573, (Run("An earlier list item"),), "list_item", marker="•")
+        para = Line(21, (72, 52, 169, 64), 52, (Run("And you will be able to:"),), "paragraph")
+        assemble_blocks(blocks, [item], layout, 11, set())
+        assemble_blocks(blocks, [para], layout, 11, set())
+        self.assertEqual([block["kind"] for block in blocks], ["list_item", "paragraph"])
 
     def test_figure_caption_wraps_are_rendered_with_the_figure(self):
         root = Element("pdf2xml")

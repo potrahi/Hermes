@@ -10,7 +10,8 @@ from .layout import Span, source_span
 LIGATURE_GAP = re.compile(r"([ﬀ-ﬆ]) +(?=[a-z])")
 SPLIT_FF = re.compile(r"\b((?:diff|eff|aff|buff|trade-off)) (?=(?:er|ect|ort|s\b))", re.I)
 WORD = re.compile(r"[^\W\d_]+(?:[-‐][^\W\d_]+)*")
-LIST_MARKER = re.compile(r"^(?:([•▪■●])\s*|(\d+)\.\s+)")
+BULLET = r"[•▪■●‣◦]"
+LIST_MARKER = re.compile(rf"^(?:({BULLET})(?:\s*{BULLET})*\s*|(\d+)\.\s+)")
 REFERENCE_MARKER = re.compile(r"^\[\d+\]\s+")
 MONOSPACE = re.compile(r"mono|lettergothic|courier", re.I)
 CODE_CUE = re.compile(

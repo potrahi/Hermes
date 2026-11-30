@@ -39,8 +39,11 @@ REFLOW_CSS = """
 .endorsement > p + p { margin-top: .6em }
 .endorsement-credit { text-align: end; margin: .25em 0 1.5em }
 """
-PAGE_LABEL = r"(?:\d{1,4}|[ivxlcdm]{1,8})"
-RUNNING_LABEL = r"(?:[a-z ]*(?:contents|index|preface|introduction)|chapter\s+\d+[. :\w-]*)"
+PAGE_LABEL = r"(?:\d{1,4}|[ivxlcdm](?:\s*[ivxlcdm]){0,7})"
+RUNNING_LABEL = (r"(?:[a-z ]*(?:contents|index|introduction|glossary|references)"
+                 r"|preface(?: for the [a-z]+ edition)?|chapter\s+\d+[. :\w-]*)")
+RUNNING_TITLES = {"contents", "tableofcontents", "index", "glossary", "references",
+                  "preface", "introduction", "bibliography"}
 
 
 @dataclass
@@ -287,7 +290,7 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
         text = "".join(run.text for run in runs)
         if not text:
             continue
-        if is_running_label(text, bbox, height):
+        if is_running_label(text, bbox, height, small_type=all(span.font and span.font[1] < size for span in spans)):
             continue
         caption = captions.get(boxes[0])
         marker = LIST_MARKER.match(text)
@@ -360,11 +363,15 @@ def follows_caption(previous, spans, body_bounds=None, *, marker=None):
             and all(span.font and abs(span.font[1] - size) <= 1.25 for span in spans))
 
 
-def is_running_label(text, box, height):
-    if box[3] > height * .075 and box[1] < height * .925:
+def is_running_label(text, box, height, *, small_type=False):
+    margin = .095 if small_type else .075
+    if box[3] > height * margin and box[1] < height * (1 - margin):
         return False
     text = re.sub(r"\s+", " ", text).strip()
     if re.fullmatch(PAGE_LABEL, text, re.I):
+        # A standalone capital can be an index letter rather than a folio.
+        return not (len(text) == 1 and text.isupper())
+    if small_type and "".join(text.casefold().split()) in RUNNING_TITLES:
         return True
     # Publishers print a page number on either side of the running title.
     text = re.sub(r"\s*\|\s*", " ", text)
@@ -483,6 +490,8 @@ def same_block(block, previous, line, spacing, size, body_bounds):
             return False
         earlier = block["source_regions"][-1]["page"]
         if earlier != line.page - 1 or kind not in ("paragraph", "list_item") or line.kind != "paragraph":
+            return False
+        if kind == "list_item" and line.bbox[0] < block["source_regions"][-1]["bbox_pt"][0] - size * .3:
             return False
         ending = "".join(run.text for run in block["runs"] if "sup" not in run.styles)
         aligns = body_bounds is None or line.bbox[0] <= body_bounds[0] + size * 0.65
