@@ -105,3 +105,33 @@ Converted a two-page Toolkit extract containing the retail sales schema and pair
 Repeating both conversions with an explicit missing model directory preserved the Figure 3-13 correction and linked the original page for Figure 3-12. The review report recorded `model_unavailable`, and the finished browser job exposed the downloadable diagnostic log. All four EPUBs passed EPUBCheck 5.3.0 with no errors or warnings.
 
 The browser follow-up repeated both uploads using **Choose a PDF**, **Convert to EPUB**, and **Download EPUB**. Both jobs reached **Ready to download** on the first attempt. The missing-model job displayed the warning and its diagnostic log downloaded successfully. Both browser downloads matched the corresponding worker files byte for byte, and both passed EPUBCheck 5.3.0 without errors or warnings.
+
+### Complete-book figures after 15g
+
+Exported all four books with PP-DocLayout-S and no saved profiles. The full EPUB audit verifies the figure PNG, the attached caption, and reading order in the chapter XHTML. It uses the review JSON for crop coordinates and checks that an unresolved figure's source page is reachable in the package. Crop geometry uses the same thresholds as the reference test. The synthetic captionless control is excluded from this four-book run.
+
+| Book | PDF pages | Figure images in EPUB | Reference passes | Reference figures with source-page fallback | Extra crops on reference pages |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Designing Data-Intensive Applications | 613 | 104 | 6 / 6 | 0 | 0 |
+| The Data Warehouse Toolkit | 601 | 56 | 1 / 4 | 3 | 0 |
+| Fundamentals of Data Engineering | 445 | 120 | 7 / 7 | 0 | 0 |
+| Building the Data Warehouse | 435 | 113 | 2 / 6 | 4 | 0 |
+| **Total** | **2,094** | **393** | **16 / 23** | **7** | **0** |
+
+Development passed 10 of 12 and holdout passed 6 of 11. Every crop marked applied had a corresponding EPUB figure. Extra crops and placement correctness were checked on the annotated pages. The full-book image counts give the number of exported assets across the four books.
+
+The complete Toolkit upload used the same HTTP endpoints as the browser and returned the EPUB and report on its first attempt without a saved profile or crop edits. Crop decisions and page inventory matched the CLI run. The packaged files matched apart from the `dcterms:modified` timestamp. EPUBCheck 5.3.0 passed the four CLI exports and the Toolkit upload with zero errors and warnings. Visual spot checks of the DDIA Thrift diagram and the Toolkit retail schema confirmed that the exported crops included their frames and labels. Apple Books device checks are still pending.
+
+Save the unprofiled CLI EPUBs and their `--review-output` files under the four book IDs defined in `benchmarks/figures/reference.json`, then audit the packaged EPUBs with the following command.
+
+```powershell
+.venv/Scripts/python.exe -m benchmarks.epub_figures output/step-15g
+```
+
+### Diagnosing unresolved crop boundaries
+
+On Toolkit PDF page 131, PP-DocLayout-S detects the paired Figure 3-13 reports together as `table` with confidence 0.637, IoU 0.930, and reference coverage 94.8% on the production full-page render. Its focused-pass `image` prediction has confidence 0.549 and overlaps the full-page table candidate at IoU 0.930. In a diagnostic run, applying the standard two-point margins to the table rectangle raised reference coverage to 97.0% at IoU 0.939 and passed the geometry and text checks. The production confidence gate still rejects this rectangle. Start with caption-constrained `table` evidence and test the acceptance rule on additional pages before enabling it.
+
+On Inmon page 93, the first proposed crop for Figure 2.27 selects only the lower panel and crosses its internal `company B` label. The proposed Figure 2.28 crop cuts the internal `transaction` label. The page 26 crop crosses a line of text inside the multi-stage diagram. On Toolkit page 241, the proposed crop cuts `Company Name` inside a schema box. These cases call for grouping panels that share a printed caption and using artwork geometry to distinguish internal labels from adjoining prose. The visible original pages were checked for all four cases before proposing these changes. The existing crop decisions are unchanged for this baseline.
+
+The rejected Toolkit page 239 and Inmon page 92 proposals each had IoU above 0.95 and covered 98.7% and 96.0% of the respective references. Both were rejected for low model confidence. Compare the detector with independently derived vector bounds and use agreement as acceptance evidence. These inspected holdout pages should become diagnostic cases once tuning uses them. Reserve fresh pages for the next held-out evaluation.
