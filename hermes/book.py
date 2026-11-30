@@ -131,6 +131,10 @@ def page_inventory(prepared, blocks, sections, contents_pages=()):
     represented = {region["page"] for block in blocks for region in block["source_regions"]}
     missing.update(set(inventory) - represented)
     missing.difference_update(contents_pages)
+    for page, kind in report.get("front_matter", {}).items():
+        if kind == "back_cover":
+            inventory[page].update(status="source_image_only", fallback_reason="back_cover")
+            missing.discard(page)
     missing.discard(1)
     for block in blocks:
         if block["kind"] == "equation":
@@ -167,6 +171,8 @@ def insert_page_markers(blocks, section, inventory):
                 block["original"] = f"source-{number:04}.xhtml"
         if status == "source_image_only":
             block["page_image"] = f"images/source-{number:04}.png"
+            if inventory[number].get("fallback_reason") == "back_cover":
+                block["page_image_description"] = "Original back cover"
         return block
 
     result = []
@@ -243,7 +249,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
         "review": {
             "schema_version": 1, "source": report["source"], "page_count": total,
             "pages_without_text": report["pages_without_text"], "pages": list(inventory.values()),
-            **{key: report[key] for key in ("reading_order", "ocr", "automatic_crops") if key in report},
+            **{key: report[key] for key in ("reading_order", "ocr", "automatic_crops", "front_matter") if key in report},
             **({"equations": equations} if equations else {}),
             "link_summary": links,
             "review_report": review_report(blocks, prepared.profile, 1, total, heading_issues),

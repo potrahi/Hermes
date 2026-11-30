@@ -11,6 +11,7 @@ from .callouts import find_callouts
 from .columns import ColumnFlow, detect_page_columns
 from .equations import equation_report, render_mathml
 from .figure_discovery import same_region
+from .front_matter import endorsement_lines, identify_front_matter
 from .inspection import inspect_document, render_pdf_page
 from .layout import CAPTION_PREFIX, normalized_heading
 from .links import FOOTNOTE_MARKER, resolve_links
@@ -33,6 +34,10 @@ REFLOW_CSS = """
 .index-indent-1 { margin-inline-start: .8em }
 .index-indent-2 { margin-inline-start: 1.6em }
 .index-indent-3 { margin-inline-start: 2.4em }
+.endorsement { margin: 1em 0 .25em; break-after: avoid }
+.endorsement > p { margin: 0 }
+.endorsement > p + p { margin-top: .6em }
+.endorsement-credit { text-align: end; margin: .25em 0 1.5em }
 """
 PAGE_LABEL = r"(?:\d{1,4}|[ivxlcdm]{1,8})"
 RUNNING_LABEL = r"(?:[a-z ]*(?:contents|index|preface|introduction)|chapter\s+\d+[. :\w-]*)"
@@ -51,6 +56,7 @@ class PreviewSource:
     words: set
     callout_icons: dict = field(default_factory=dict)
     automatic_columns: dict = field(default_factory=dict)
+    front_matter: dict = field(default_factory=dict)
 
 
 def prepare_source(source, poppler_bin, region_file, profile_file):
@@ -68,8 +74,16 @@ def prepare_source(source, poppler_bin, region_file, profile_file):
     typical = report["layout"]["typical_body_font"]
     automatic_columns = detect_page_columns(pages, report["layout"]["pages"], report["bookmarks"], fonts,
                                                  typical["size_pt"] if typical else 11)
+    front_matter = identify_front_matter(pages, report["layout"]["pages"], fonts,
+                                        typical["size_pt"] if typical else 11, metadata.get("title", source.stem),
+                                        report["bookmarks"])
+    ocr_pages = profile.ocr.pages if profile.ocr else ()
+    front_matter = {page: kind for page, kind in front_matter.items()
+                    if page not in regions and page not in profile.reading_order and page not in ocr_pages}
+    if front_matter:
+        report["front_matter"] = front_matter
     return PreviewSource(source, poppler_bin, report, pages, fonts, profile, regions, metadata, words,
-                         automatic_columns=automatic_columns)
+                         automatic_columns=automatic_columns, front_matter=front_matter)
 
 
 def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_images=False, skip_pages=()):
@@ -88,6 +102,16 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
         number = int(page.attrib["number"])
         if number in skip_pages:
             continue
+        if source.front_matter.get(number) == "back_cover":
+            if include_ocr_images:
+                image = render_pdf_page(source.source, number, source.poppler_bin)
+                blocks.append({
+                    "id": f"back-cover-{number}", "kind": "figure", "runs": [], "review_flags": [],
+                    "source_regions": [{"page": number}],
+                    "asset": {"caption_label": "Back cover", "description": "Original back cover",
+                              "image_base64": base64.b64encode(image).decode("ascii"), "unlabelled": True},
+                })
+            continue
         if (ocr := recover_page(source, number)) and ocr[0]["status"] in SOURCE_IMAGE_STATES:
             _, recovered = ocr
             if include_ocr_images:
@@ -104,6 +128,11 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
             blocks.extend(recovered)
             continue
         layout = layouts[number - 1]
+        if source.front_matter.get(number) == "endorsements" and not source.regions.get(number):
+            rows = page_rows(page, source.fonts, layout, size).get((0, 0), ())
+            lines = endorsement_lines(rows, number, size)
+            assemble_blocks(blocks, lines, layout, size, source.words, continue_page=False)
+            continue
         page_regions = list(source.regions.get(number, ()))
         reference_kind, detected = source.automatic_columns.get(number, (None, ()))
         configured = source.profile.reading_order.get(number)
@@ -215,7 +244,7 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None, pro
         "metadata": prepared.metadata,
         "coordinate_origin": "top_left",
         "pages_without_text": [page for page in report["pages_without_text"] if start <= page <= end],
-        **{key: report[key] for key in ("reading_order", "ocr") if key in report},
+        **{key: report[key] for key in ("reading_order", "ocr", "front_matter") if key in report},
         **({"equations": equations} if equations else {}),
         "link_summary": links,
         "review_report": review_report(blocks, prepared.profile, start, end, heading_issues),
@@ -414,7 +443,8 @@ def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True):
         if can_continue:
             if current["kind"] == "code":
                 current["code_lines"].append(line)
-            elif current["kind"] == "review" or (current["kind"] == "caption" and line.marker):
+            elif (current["kind"] == "review" or (current["kind"] == "caption" and line.marker)
+                  or (current["kind"] == "endorsement" and line.flow_top - previous.flow_top > size * 1.32)):
                 current["runs"].append(Run("\n"))
                 current["runs"].extend(line.runs)
             elif append_line(current["runs"], line.runs, words):
@@ -465,6 +495,8 @@ def same_block(block, previous, line, spacing, size, body_bounds):
         return line.kind == "review" and gap <= spacing * 1.1 and abs(line.bbox[0] - previous.bbox[0]) <= size
     if kind == "review":
         return line.kind == "review" and gap <= size * 2.3
+    if kind in ("endorsement", "endorsement_credit"):
+        return line.kind == kind and 0 < gap <= size * 1.7
     if kind == "caption":
         left = previous.caption_body_left if previous.caption_body_left is not None else previous.bbox[0]
         if line.kind == "paragraph" and line.caption_body_left is not None and line.caption_body_left == left:
@@ -552,7 +584,8 @@ def render_blocks(blocks, *, image_sources=None, link_target=None, contents=""):
             if "original" in block:
                 return marker + f'<p class="source-page"><a href="{block["original"]}">View original PDF page {number}</a></p>'
             if "page_image" in block:
-                return marker + f'<figure><img src="{block["page_image"]}" alt="Original PDF page {number}" /></figure>'
+                label = block.get("page_image_description", f"Original PDF page {number}")
+                return marker + f'<figure><img src="{block["page_image"]}" alt="{escape(label, quote=True)}" /></figure>'
             return marker
         pages = ",".join(str(region["page"]) for region in block["source_regions"])
         text = render_runs(block["runs"], caption=block["kind"] == "caption")
@@ -617,6 +650,11 @@ def render_blocks(blocks, *, image_sources=None, link_target=None, contents=""):
             attributes += ' class="caption"'
         if block["kind"] == "index_entry":
             attributes += f' class="index-entry index-indent-{block["level"]}"'
+        if block["kind"] == "endorsement":
+            paragraphs = "".join(f"<p>{paragraph}</p>" for paragraph in text.split("\n"))
+            return f'<blockquote {attributes} class="endorsement">{paragraphs}</blockquote>'
+        if block["kind"] == "endorsement_credit":
+            attributes += ' class="endorsement-credit"'
         return f"<{tag} {attributes}>{text}</{tag}>"
 
     def group(block):

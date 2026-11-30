@@ -725,7 +725,9 @@ def unlabelled_crops(prepared, page, candidates, caption_boxes, spans, bands):
 
 def add_automatic_crops(prepared, detector, progress):
     report = prepared.report
-    layouts = [layout for layout in report["layout"]["pages"] if layout["page"] != 1]
+    front_matter = report.get("front_matter", {})
+    layouts = [layout for layout in report["layout"]["pages"]
+               if layout["page"] != 1 and front_matter.get(layout["page"]) != "back_cover"]
     progress("Reading PDF image and drawing geometry", 7)
     native_errors = []
     icons_by_page = {}

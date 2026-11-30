@@ -238,3 +238,8 @@ The reader-facing contents in the four books now use verified chapter links. The
 ### Reading order in indexes and glossaries
 
 The four complete EPUB exports used automatic column detection on 82 pages. DDIA has 38 two-column pages across its glossary and index. Toolkit and Fundamentals have 22 and 16 two-column index pages. Inmon has six three-column index pages, and its glossary uses one column. Checked the order of the index entries in the packaged XHTML and the position of the full-width DDIA glossary introduction. All 23 full-book reference figures passed with zero extra crops on the annotated pages.
+### Preserve the front matter of Fundamentals of Data Engineering
+
+PDF page 2 is the original back cover. Its synopsis, endorsements, and publisher details use different columns and typefaces. Hermes recognizes the cover by its title, ISBN, and price and includes a source image in the reading flow. The 15 endorsements on PDF pages 3–6 are reflowable quotations with separate author credits. The right-aligned text uses line spacing and shared right edges to distinguish each quote and credit. The Jordan Tigani credit remains complete across two source lines.
+
+The five-page sample and complete book passed EPUBCheck. All seven Fundamentals figure references passed, with identical crop decisions and index reading-order results compared with the previous full export.
