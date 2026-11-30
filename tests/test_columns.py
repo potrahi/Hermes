@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 from xml.etree.ElementTree import fromstring
 
-from hermes.columns import load_columns
+from hermes.columns import ColumnFlow, detect_lanes, load_columns
 from hermes.preview import PreviewSource, reconstruct_preview
 from hermes.profiles import BookProfile
 
@@ -56,3 +56,14 @@ class ColumnTests(unittest.TestCase):
             load_columns([self.rule, {**self.rule, "band_pt": [150, 220]}], {
                 "page_count": 1, "pages": [{"width_pt": 300, "height_pt": 400}],
             })
+
+    def test_detected_three_column_band_follows_a_full_width_intro(self):
+        intro = (30, 40, 355, 52)
+        columns = [(x, y, x + 88, y + 10) for x in (30, 150, 270) for y in (90, 103, 116)]
+        boxes = [intro, *columns]
+        band = detect_lanes(boxes, boxes, 390, 300, 10, 60)
+        self.assertIsNotNone(band)
+        flow = ColumnFlow((band,))
+        self.assertEqual([flow.position(box) for box in (intro, columns[0], columns[3], columns[6])],
+                         [(0, 0), (1, 0), (1, 1), (1, 2)])
+        self.assertFalse(flow.conflicts)

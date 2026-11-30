@@ -2,6 +2,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 
+from .layout import read_spans
 from .regions import coordinates
 
 
@@ -11,6 +12,11 @@ class ColumnBand:
     bottom: float
     gutter: tuple[float, ...]
     right_to_left: bool
+    additional_gutters: tuple[tuple[float, float], ...] = ()
+
+    @property
+    def gutters(self):
+        return (self.gutter, *self.additional_gutters)
 
 
 def load_columns(items, report):
@@ -52,8 +58,97 @@ class ColumnFlow:
         if section % 2 == 0:
             return section, 0
         band = self.bands[section // 2]
-        low, high = band.gutter
-        if left < high and right > low:
+        if any(left < high and right > low for low, high in band.gutters):
             self.conflicts.append(box)
-        right_column = (left + right) / 2 > (low + high) / 2
-        return section, int(right_column != band.right_to_left)
+        midpoint = (left + right) / 2
+        column = sum(midpoint > (low + high) / 2 for low, high in band.gutters)
+        return section, len(band.gutters) - column if band.right_to_left else column
+
+
+def reference_sections(pages, layouts, bookmarks, fonts, body_size):
+    supported = {"index", "glossary"}
+    transitions = {
+        item["page"]: "".join(item["title"].casefold().split())
+        for item in bookmarks if item["page"] and item["depth"] == 0
+    }
+    section = None
+    for offset, (page, layout) in enumerate(zip(pages, layouts), 1):
+        if offset < len(pages) * .60 and offset not in transitions:
+            continue
+        number = int(page.get("number"))
+        if number in transitions:
+            section = transitions[number]
+        height = float(page.get("height"))
+        spans = list(read_spans(page, fonts))
+        for span in spans:
+            if span.top < height * .26 and span.font and span.font[1] >= body_size * 1.4:
+                label = "".join(span.text.casefold().split())
+                if label in supported | {"references", "bibliography", "abouttheauthor", "abouttheauthors"}:
+                    section = label
+                    break
+        if section in supported:
+            yield number, section, spans, layout, float(page.get("width")), height
+
+
+def detect_page_columns(pages, layouts, bookmarks, fonts, size):
+    result = {}
+    named_pages = set()
+    for number, section, spans, layout, width, height in reference_sections(pages, layouts, bookmarks, fonts, size):
+        named_pages.add(number)
+        margins = {tuple(row["bbox_pt"]) for row in layout["margin_candidates"]}
+        all_boxes = [tuple(span.evidence()["bbox_pt"]) for span in spans
+                     if tuple(span.evidence()["bbox_pt"]) not in margins]
+        body = [tuple(span.evidence()["bbox_pt"]) for span in spans
+                if height * .075 < span.top < height * .93 and span.font and span.font[1] < size * 1.18
+                and tuple(span.evidence()["bbox_pt"]) not in margins]
+        for start in (0, height * .30, height * .42):
+            if band := detect_lanes(body, all_boxes, width, height, size, start):
+                result[number] = section, (band,)
+                break
+    for page, layout in zip(pages, layouts):
+        number = int(page.get("number"))
+        if number <= 2 or number in named_pages or layout["caption_candidates"]:
+            continue
+        width, height = float(page.get("width")), float(page.get("height"))
+        margins = {tuple(row["bbox_pt"]) for row in layout["margin_candidates"]}
+        spans = [(span, tuple(span.evidence()["bbox_pt"])) for span in read_spans(page, fonts)]
+        content = [(span, box) for span, box in spans if box not in margins]
+        body = [box for span, box in content if height * .075 < span.top < height * .93
+                and span.font and abs(span.font[1] - size) <= .5]
+        if len(body) < 32:
+            continue
+        band = detect_lanes(body, [box for _, box in content], width, height, size, 0,
+                            min_rows=16, shared_height=height * .48)
+        if band and len(band.gutters) == 1:
+            result[number] = "body", (band,)
+    return result
+
+
+def detect_lanes(body, boxes, width, height, size, start, *, min_rows=3, shared_height=None):
+    body = [box for box in body if box[1] >= start]
+    occupied = []
+    for left, _, right, _ in sorted(body):
+        if not occupied or left > occupied[-1][1]:
+            occupied.append([left, right])
+        else:
+            occupied[-1][1] = max(occupied[-1][1], right)
+    gutters = [(a[1] + .5, b[0] - .5) for a, b in zip(occupied, occupied[1:])
+               if b[0] - a[1] >= size * .58 and width * .24 <= a[1] < b[0] <= width * .77]
+    if not 1 <= len(gutters) <= 2:
+        return None
+    limits = [0, *(sum(gutter) / 2 for gutter in gutters), width]
+    lanes = [[box for box in body if left <= box[0] and box[2] <= right]
+             for left, right in zip(limits, limits[1:])]
+    if any(len({round(box[1] / 3) for box in lane}) < min_rows or
+           max(box[2] for box in lane) - min(box[0] for box in lane) < width * .13 for lane in lanes):
+        return None
+    shared = min(max(box[3] for box in lane) for lane in lanes) - max(min(box[1] for box in lane) for lane in lanes)
+    if shared < (shared_height if shared_height is not None else size * 1.8):
+        return None
+    top = max(0, min(box[1] for box in body) - size * .65)
+    bottom = min(height, max(box[3] for box in body) + 2)
+    band = ColumnBand(top, bottom, gutters[0], False, tuple(gutters[1:]))
+    flow = ColumnFlow((band,))
+    for box in boxes:
+        flow.position(box)
+    return band if not flow.conflicts else None

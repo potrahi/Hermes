@@ -9,7 +9,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from .contents import contents_title
-from .preview import CALLOUT_CSS, render_blocks
+from .preview import REFLOW_CSS, render_blocks
 
 
 CONTAINER = """<?xml version="1.0" encoding="UTF-8"?>
@@ -36,7 +36,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85em }
 .source-page { font-size: .85em }
 .book-contents ol { list-style: none; padding-inline-start: 1em }
 .book-contents li { margin: .45em 0 }
-""" + CALLOUT_CSS
+""" + REFLOW_CSS
 
 
 def write_epub(preview, destination):

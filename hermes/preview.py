@@ -1,5 +1,6 @@
 import base64
 import re
+from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 from html import escape
 from itertools import groupby
@@ -7,7 +8,7 @@ from pathlib import Path
 from xml.etree.ElementTree import Element
 
 from .callouts import find_callouts
-from .columns import ColumnFlow
+from .columns import ColumnFlow, detect_page_columns
 from .equations import equation_report, render_mathml
 from .figure_discovery import same_region
 from .inspection import inspect_document, render_pdf_page
@@ -22,12 +23,16 @@ from .prose import (
 from .regions import Region, attach_captions, build_region, contains_center, read_regions
 
 
-CALLOUT_CSS = """
+REFLOW_CSS = """
 .callout { display: flex; align-items: flex-start; gap: .65em; margin: 1em 0; break-inside: avoid }
 .callout > figure { flex: 0 0 2.6em; margin: 0 }
 .callout-text { flex: 1; min-width: 0 }
 .callout-text > :first-child { margin-top: 0 }
 .callout-text > :last-child { margin-bottom: 0 }
+.index-entry { margin: .2em 0 }
+.index-indent-1 { margin-inline-start: .8em }
+.index-indent-2 { margin-inline-start: 1.6em }
+.index-indent-3 { margin-inline-start: 2.4em }
 """
 PAGE_LABEL = r"(?:\d{1,4}|[ivxlcdm]{1,8})"
 RUNNING_LABEL = r"(?:[a-z ]*(?:contents|index|preface|introduction)|chapter\s+\d+[. :\w-]*)"
@@ -45,6 +50,7 @@ class PreviewSource:
     metadata: dict
     words: set
     callout_icons: dict = field(default_factory=dict)
+    automatic_columns: dict = field(default_factory=dict)
 
 
 def prepare_source(source, poppler_bin, region_file, profile_file):
@@ -58,7 +64,12 @@ def prepare_source(source, poppler_bin, region_file, profile_file):
     for element in document.iterfind(".//text"):
         text = normalize_prose("".join(element.itertext())).casefold().replace("‐", "-")
         words.update(WORD.findall(text))
-    return PreviewSource(source, poppler_bin, report, document.findall("page"), fonts, profile, regions, metadata, words)
+    pages = document.findall("page")
+    typical = report["layout"]["typical_body_font"]
+    automatic_columns = detect_page_columns(pages, report["layout"]["pages"], report["bookmarks"], fonts,
+                                                 typical["size_pt"] if typical else 11)
+    return PreviewSource(source, poppler_bin, report, pages, fonts, profile, regions, metadata, words,
+                         automatic_columns=automatic_columns)
 
 
 def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_images=False, skip_pages=()):
@@ -94,7 +105,9 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
             continue
         layout = layouts[number - 1]
         page_regions = list(source.regions.get(number, ()))
-        bands = source.profile.reading_order.get(number)
+        reference_kind, detected = source.automatic_columns.get(number, (None, ()))
+        configured = source.profile.reading_order.get(number)
+        bands = configured or detected
         flow = ColumnFlow(bands) if bands else None
         exclude = (lambda span: any(contains_center(region.box, span) for region in page_regions)) if page_regions else None
         rows = page_rows(page, source.fonts, layout, size, exclude, flow.position if flow else None)
@@ -107,12 +120,27 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
             source.report.setdefault("reading_order", []).append({
                 "page": number, "status": "needs_review" if flow.conflicts else "applied",
                 "conflicting_boxes_pt": sorted(set(flow.conflicts)),
+                "source": "profile" if configured else "detected",
+                "column_count": max(len(band.gutters) + 1 for band in bands),
             })
-        groups = {
-            group: list(classify_rows(group_rows, number, float(page.attrib["height"]), layout, typical, size,
-                                      chapter_depth, chapter if number == start else None))
-            for group, group_rows in rows.items()
-        }
+        groups = {}
+        group_sizes = {}
+        for group, group_rows in rows.items():
+            group_size = size
+            reference_lane = reference_kind in ("index", "glossary") and flow and not flow.conflicts and group[0] % 2 == 1
+            if reference_lane:
+                fonts = Counter(fragment.span.font[1] for row in group_rows for fragment in row if fragment.span.font)
+                if fonts:
+                    group_size = min(size, fonts.most_common(1)[0][0])
+            lines = list(classify_rows(group_rows, number, float(page.attrib["height"]), layout, typical, group_size,
+                                       chapter_depth, chapter if number == start else None))
+            if reference_lane and reference_kind == "index":
+                left = min((line.bbox[0] for line in lines), default=0)
+                lines = [replace(line, kind="index_entry",
+                                 level=min(3, round((line.bbox[0] - left) / (group_size * 1.15))))
+                         if line.kind in ("paragraph", "review") else line for line in lines]
+            groups[group] = lines
+            group_sizes[group] = group_size
         if number == start and chapter is None and not section_title and len(groups) == 1:
             group, lines = next(iter(groups.items()))
             if opening := visual_chapter_opener(lines, page, size):
@@ -146,10 +174,11 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
                 lines.append(Line(number, region.box, start_top - .01, (), kind, asset=asset, callout=key))
             else:
                 lines.append(Line(number, region.box, region.box[1], (), kind, asset=asset))
-        for _, lines in sorted(groups.items()):
+        for group, lines in sorted(groups.items()):
             if page_regions:
                 lines.sort(key=lambda line: line.flow_top)
-            assemble_blocks(blocks, lines, layout, size, source.words, continue_page=not flow or bool(flow.conflicts))
+            assemble_blocks(blocks, lines, layout, group_sizes.get(group, size), source.words,
+                            continue_page=not flow or bool(flow.conflicts))
 
     for block in blocks:
         if block["kind"] == "code":
@@ -586,6 +615,8 @@ def render_blocks(blocks, *, image_sources=None, link_target=None, contents=""):
             return f'<aside {attributes} role="doc-footnote"{note_type}><p>{text} {backlinks}</p></aside>'
         if block["kind"] == "caption":
             attributes += ' class="caption"'
+        if block["kind"] == "index_entry":
+            attributes += f' class="index-entry index-indent-{block["level"]}"'
         return f"<{tag} {attributes}>{text}</{tag}>"
 
     def group(block):
@@ -645,7 +676,7 @@ def render_preview(preview):
   details {{ margin: 1rem 0; border-block: 1px solid GrayText; padding: .5rem 0 }}
   summary {{ cursor: pointer }}
   pre {{ overflow: auto; font-size: .8em }}
-  {CALLOUT_CSS}
+  {REFLOW_CSS}
 </style>
 <main>
 {content}
