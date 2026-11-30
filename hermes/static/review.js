@@ -10,13 +10,70 @@ const cropDescription = byId("crop-description");
 const suggestCrop = byId("suggest-crop");
 const cropInputs = ["left", "top", "right", "bottom"].map((edge) => byId(`crop-${edge}`));
 const saveRevision = byId("save-revision");
+const discardCrop = byId("discard-crop");
 const pointer = { start: null };
+const draftsByJob = new Map();
 let reviewJob = null;
 let items = [];
 let geometry = null;
 let loading = 0;
 let saving = false;
 let modelAvailable = false;
+
+function cropKey(item) {
+  return JSON.stringify([item.page, item.caption]);
+}
+
+function draftsFor(job) {
+  if (!draftsByJob.has(job)) {
+    let entries = [];
+    try {
+      entries = JSON.parse(localStorage.getItem(`hermes-crop-drafts:${job}`) || "[]");
+      draftsByJob.set(job, new Map(entries));
+    } catch {
+      draftsByJob.set(job, new Map());
+    }
+  }
+  return draftsByJob.get(job);
+}
+
+function persistDrafts(job) {
+  try {
+    localStorage.setItem(`hermes-crop-drafts:${job}`, JSON.stringify([...draftsFor(job)]));
+  } catch {
+    // Drafts still work while the page stays open.
+  }
+}
+
+function updateDraftControls() {
+  const drafts = reviewJob ? draftsFor(reviewJob) : new Map();
+  items.forEach((item, index) => {
+    if (!reviewSelect.options[index]) return;
+    reviewSelect.options[index].textContent = `${item.caption} · page ${item.page}${drafts.has(cropKey(item)) ? " · draft" : ""}`;
+  });
+  const item = items[Number(reviewSelect.value)];
+  byId("review-draft-count").textContent = `${drafts.size} of ${items.length} figures ready to rebuild.`;
+  discardCrop.disabled = !item || !geometry || !drafts.has(cropKey(item)) || saving;
+  saveRevision.disabled = !drafts.size || saving;
+  reviewSelect.disabled = saving;
+  for (const input of [...cropInputs, cropDescription]) input.disabled = saving;
+}
+
+function rememberCrop() {
+  const item = items[Number(reviewSelect.value)];
+  if (!reviewJob || !item || !geometry || saving) return;
+  const drafts = draftsFor(reviewJob);
+  const bbox = cropValues();
+  const description = cropDescription.value.trim();
+  if (validCrop(bbox) && description) {
+    drafts.set(cropKey(item), {page: item.page, caption: item.caption, bbox_pt: bbox, description});
+  } else {
+    drafts.delete(cropKey(item));
+  }
+  persistDrafts(reviewJob);
+  updateDraftControls();
+  drawCrop();
+}
 
 function closeReview() {
   reviewPanel.hidden = true;
@@ -39,7 +96,6 @@ function drawCrop() {
   context.clearRect(0, 0, overlay.width, overlay.height);
   const box = cropValues();
   const valid = validCrop(box);
-  saveRevision.disabled = !valid || !cropDescription.value.trim() || saving;
   if (!valid) return;
   const [left, top, right, bottom] = box;
   context.lineWidth = Math.max(2, overlay.width / 260);
@@ -63,7 +119,7 @@ async function loadFigure() {
   const base = `/api/jobs/${reviewJob}/review`;
   geometry = null;
   pointer.start = null;
-  saveRevision.disabled = true;
+  updateDraftControls();
   suggestCrop.hidden = true;
   byId("review-comparison").hidden = true;
   showMessage("review-error", "");
@@ -77,8 +133,7 @@ async function loadFigure() {
     reviewSource.src = `${base}/source/${item.page}`;
     reviewSource.alt = `Original PDF page ${item.page}`;
     byId("source-figure-caption").textContent = `Source PDF · page ${item.page}`;
-    const equation = item.kind === "equation";
-    byId("converted-crop-caption").textContent = equation && item.asset ? "Equation crop in EPUB" : "Current EPUB";
+    byId("converted-crop-caption").textContent = "Current EPUB";
     if (item.asset) {
       reviewRendered.src = `${base}/crop/${item.asset}`;
       reviewRendered.alt = item.description;
@@ -89,14 +144,14 @@ async function loadFigure() {
     const text = byId("review-text");
     text.textContent = page.converted_text || "No reconstructed text on this page.";
     text.hidden = Boolean(item.asset);
-    cropDescription.value = item.description;
+    const draft = draftsFor(reviewJob).get(cropKey(item));
+    cropDescription.value = draft ? draft.description : item.description;
     byId("review-comparison").hidden = false;
-    setCrop(item.bbox_pt);
+    setCrop(draft ? draft.bbox_pt : item.bbox_pt);
+    updateDraftControls();
     suggestCrop.hidden = !modelAvailable || item.kind !== "figure" || item.unlabelled;
     suggestCrop.disabled = false;
-    showMessage("review-message", equation ? "Edit MathML in the book profile." :
-      item.automatic ? "Automatically cropped. Compare the edges with the source page." :
-        item.asset ? "" : "Draw a crop to add this image to the next EPUB.");
+    showMessage("review-message", "Draw a crop, then select another figure or rebuild when ready.");
   } catch (error) {
     if (requestId === loading) showMessage("review-error", error.message);
   }
@@ -116,12 +171,16 @@ byId("open-review").addEventListener("click", async () => {
     if (requestId !== loading) return;
     items = response.items;
     modelAvailable = response.can_suggest_crop;
-    reviewSelect.replaceChildren(...items.map((item, index) => new Option(
-      `${item.caption} · page ${item.page}${item.bbox_pt ? "" : " · needs crop"}`, index,
-    )));
+    const currentKeys = new Set(items.map(cropKey));
+    for (const key of draftsFor(reviewJob).keys()) {
+      if (!currentKeys.has(key)) draftsFor(reviewJob).delete(key);
+    }
+    persistDrafts(reviewJob);
+    reviewSelect.replaceChildren(...items.map((_, index) => new Option("", index)));
+    updateDraftControls();
     reviewForm.hidden = !items.length;
     if (items.length) await loadFigure();
-    else showMessage("review-message", "This conversion has no crops or detected captions to review.");
+    else showMessage("review-message", "No detected figures need a crop check.");
   } catch (error) {
     if (requestId === loading) showMessage("review-message", error.message);
   }
@@ -150,7 +209,8 @@ suggestCrop.addEventListener("click", async () => {
     } else if (suggestion) {
       if (!cropDescription.value.trim()) cropDescription.value = suggestion.description;
       setCrop(suggestion.bbox_pt);
-      showMessage("review-message", "Check the suggested edges against the original page before saving.");
+      rememberCrop();
+      showMessage("review-message", "Check the suggested draft against the original page before rebuilding.");
     } else {
       showMessage("review-message", "No clear match for this caption. Draw the crop on the source page.");
     }
@@ -167,7 +227,16 @@ document.addEventListener("hermes:selection", (event) => {
   if (reviewJob && reviewJob !== event.detail) closeReview();
 });
 reviewSelect.addEventListener("change", loadFigure);
-for (const input of [...cropInputs, cropDescription]) input.addEventListener("input", drawCrop);
+for (const input of [...cropInputs, cropDescription]) input.addEventListener("input", rememberCrop);
+discardCrop.addEventListener("click", () => {
+  const item = items[Number(reviewSelect.value)];
+  if (!reviewJob || !item || saving) return;
+  draftsFor(reviewJob).delete(cropKey(item));
+  persistDrafts(reviewJob);
+  cropDescription.value = item.description;
+  setCrop(item.bbox_pt);
+  updateDraftControls();
+});
 
 function locationOnPage(event) {
   const frame = overlay.getBoundingClientRect();
@@ -181,31 +250,49 @@ overlay.addEventListener("pointerdown", (event) => {
   pointer.start = locationOnPage(event);
   overlay.setPointerCapture(event.pointerId);
 });
-overlay.addEventListener("pointermove", (event) => {
+function showDrag(event) {
   if (!pointer.start || !geometry) return;
   const [x1, y1] = pointer.start;
   const [x2, y2] = locationOnPage(event);
   setCrop([Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]);
+}
+
+overlay.addEventListener("pointermove", showDrag);
+overlay.addEventListener("pointerup", (event) => {
+  if (pointer.start) {
+    showDrag(event);
+    rememberCrop();
+    pointer.start = null;
+  }
 });
-for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
-  overlay.addEventListener(name, () => { pointer.start = null; });
+for (const name of ["pointercancel", "lostpointercapture"]) {
+  overlay.addEventListener(name, () => {
+    const item = items[Number(reviewSelect.value)];
+    if (pointer.start && reviewJob && item && geometry) {
+      const draft = draftsFor(reviewJob).get(cropKey(item));
+      setCrop(draft ? draft.bbox_pt : item.bbox_pt);
+    }
+    pointer.start = null;
+  });
 }
 
 reviewForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const item = items[Number(reviewSelect.value)];
-  const box = cropValues();
-  if (!reviewJob || !item || !validCrop(box) || saving) return;
+  if (!reviewJob || saving) return;
   const job = reviewJob;
+  const changes = [...draftsFor(job).values()];
+  if (!changes.length) return;
   saving = true;
-  drawCrop();
+  updateDraftControls();
   showMessage("review-error", "");
   try {
     const revised = await request(`/api/jobs/${job}/revisions`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ page: item.page, caption: item.caption, bbox_pt: box, description: cropDescription.value }),
+      body: JSON.stringify({changes}),
     });
-    closeReview();
+    draftsFor(job).clear();
+    persistDrafts(job);
+    if (reviewJob === job) closeReview();
     trackJob(revised);
     byId("result-heading").scrollIntoView({ block: "nearest" });
     await refresh();
@@ -213,6 +300,6 @@ reviewForm.addEventListener("submit", async (event) => {
     if (reviewJob === job) showMessage("review-error", error.message);
   } finally {
     saving = false;
-    drawCrop();
+    updateDraftControls();
   }
 });

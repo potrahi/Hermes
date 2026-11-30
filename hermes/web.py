@@ -221,7 +221,7 @@ class Handler(BaseHTTPRequestHandler):
                 job = self.server.jobs.get(parts[2])
                 if job:
                     length = int(self.headers.get("Content-Length", "0"))
-                    if self.headers.get_content_type() != "application/json" or not 1 <= length <= 16000:
+                    if self.headers.get_content_type() != "application/json" or not 1 <= length <= 2_000_000:
                         raise ValueError("Send valid crop corrections as JSON.")
                     changes = json.loads(self.rfile.read(length))
                     revision = self.server.jobs.revise(job, changes)

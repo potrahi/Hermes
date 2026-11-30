@@ -20,6 +20,7 @@ ARTIFACTS = {
 }
 ACTIVE = {"queued", "running"}
 LOGGER = logging.getLogger(__name__)
+FILE_RETRY_DELAYS = (0.01, 0.03, 0.08, None)
 
 
 def timestamp():
@@ -33,7 +34,7 @@ def write_json(path, data):
             draft = Path(stream.name)
             json.dump(data, stream, ensure_ascii=False, indent=2)
         # On Windows a brief reader can hold the destination open during replace.
-        for delay in (0.01, 0.03, 0.08, None):
+        for delay in FILE_RETRY_DELAYS:
             try:
                 draft.replace(path)
                 break
@@ -47,7 +48,13 @@ def write_json(path, data):
 
 
 def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    for delay in FILE_RETRY_DELAYS:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:
+            if delay is None:
+                raise
+            time.sleep(delay)
 
 
 def attempt_directory(directory, job):

@@ -6,7 +6,7 @@ from zipfile import ZipFile
 from .crop_detection import caption_box, caption_description, choose_crop, figure_captions
 from .inspection import poppler_directory, run_poppler
 from .layout import normalized_heading
-from .regions import parse_regions
+from .regions import intersects, parse_regions
 
 
 def matching_profile(fingerprint, directory):
@@ -38,86 +38,107 @@ def region_key(page, caption):
 
 
 def review_items(analysis, profile, epub_path):
-    items = {}
-    registered = set()
     with ZipFile(epub_path) as epub:
         names = set(epub.namelist())
-    for region in profile["regions"]:
-        page, caption = region["page"], region["caption"]
-        key = region_key(page, caption)
-        registered.add(key)
-        if region["kind"] in ("figure", "equation"):
-            box = region["bbox_pt"]
-            asset = f"p{page}-{round(box[0] * 100)}-{round(box[1] * 100)}"
-            items[key] = {
-                "page": page, "kind": region["kind"], "caption": caption,
-                "bbox_pt": box, "description": region["description"],
-                "asset": asset if f"EPUB/images/{asset}.png" in names else None,
-            }
-            if region.get("unlabelled"):
-                items[key]["unlabelled"] = True
+        uncertain = set()
+        for name in names:
+            if not re.fullmatch(r"EPUB/section-\d+\.xhtml", name):
+                continue
+            data = epub.read(name)
+            if b"caption_not_matched" not in data:
+                continue
+            for figure in ElementTree.fromstring(data).iterfind(".//{*}figure"):
+                if "caption_not_matched" in figure.get("data-review", "").split(","):
+                    uncertain.add(figure.get("id"))
 
-    automatic = {
-        region_key(item["page"], item["caption"]): item
-        for item in analysis.get("automatic_crops", {}).get("items", [])
-    }
-    for key, outcome in automatic.items():
-        if key in registered or not outcome.get("unlabelled") or outcome["status"] != "applied":
-            continue
-        page, box = outcome["page"], outcome["bbox_pt"]
-        asset = f"p{page}-{round(box[0] * 100)}-{round(box[1] * 100)}"
-        items[key] = {
-            "page": page, "caption": outcome["caption"], "kind": "figure", "unlabelled": True,
-            "bbox_pt": box, "description": outcome["description"], "automatic": True,
-            "asset": asset if f"EPUB/images/{asset}.png" in names else None,
-        }
+    registered = {region_key(region["page"], region["caption"]): region for region in profile["regions"]}
+    automatic = {region_key(item["page"], item["caption"]): item
+                 for item in analysis.get("automatic_crops", {}).get("items", [])}
+    candidates = {}
     for layout in analysis.get("layout", {}).get("pages", []):
         page = layout["page"]
         for candidate in layout["caption_candidates"]:
-            if candidate["type"] not in ("table", "figure") or candidate["possible_inline_reference"]:
-                continue
-            caption = f'{candidate["type"].title()} {candidate["label"]}'
-            key = region_key(page, caption)
-            if key not in registered:
-                outcome = automatic.get(key, {})
-                box = outcome.get("bbox_pt") if outcome.get("status") == "applied" else None
-                asset = f"p{page}-{round(box[0] * 100)}-{round(box[1] * 100)}" if box else None
-                items.setdefault(key, {
-                    "page": page, "kind": candidate["type"], "caption": caption, "bbox_pt": box,
-                    "description": outcome.get("description", "") if box else "",
-                    "asset": asset if asset and f"EPUB/images/{asset}.png" in names else None,
-                    "automatic": bool(box),
-                })
-    return sorted(items.values(), key=lambda item: (item["page"], item["caption"]))
+            if candidate["type"] == "figure" and not candidate["possible_inline_reference"]:
+                caption = f'Figure {candidate["label"]}'
+                description = caption_description(caption, candidate) if candidate.get("text") else caption
+                candidates.setdefault(region_key(page, caption), (caption, description))
+    for key, region in registered.items():
+        if region["kind"] == "figure":
+            candidates.setdefault(key, (region["caption"], region["description"]))
+    for key, outcome in automatic.items():
+        candidates.setdefault(key, (outcome["caption"], outcome.get("description", outcome["caption"])))
+
+    items = []
+    for key, (caption, fallback) in sorted(candidates.items()):
+        page = key[0]
+        region = registered.get(key)
+        if region and region["kind"] != "figure":
+            continue
+        outcome = automatic.get(key, {})
+        crop = region or outcome
+        box = crop.get("bbox_pt")
+        asset = f"p{page}-{round(box[0] * 100)}-{round(box[1] * 100)}" if box else None
+        packaged = asset and f"EPUB/images/{asset}.png" in names
+        if packaged and asset not in uncertain and (region or outcome.get("status") == "applied"):
+            continue
+        items.append({
+            "page": page, "kind": "figure", "caption": caption,
+            "bbox_pt": box if packaged else None, "description": crop.get("description") or fallback,
+            "asset": asset if packaged else None, "unlabelled": bool(crop.get("unlabelled")),
+            "reason": "caption_not_matched" if asset in uncertain else outcome.get("reason", "missing_crop"),
+        })
+    return items
 
 
-def revised_profile(analysis, baseline, latest, candidates, changes):
-    if not isinstance(changes, dict):
-        raise ValueError("Send a review item and its crop coordinates.")
-    page, caption = changes.get("page"), changes.get("caption")
-    if type(page) is not int or not isinstance(caption, str):
-        raise ValueError("Choose a crop to update.")
-    key = region_key(page, caption)
-    selected = next((item for item in candidates if region_key(item["page"], item["caption"]) == key), None)
-    if selected is None:
-        raise ValueError("This crop is unavailable for editing.")
-    description = changes.get("description")
-    if not isinstance(description, str) or not description.strip() or len(description) > 1000:
-        raise ValueError("Enter a short description of what the image shows.")
+def revised_profile(analysis, baseline, latest, candidates, payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Send a list of crop corrections.")
+    changes = payload.get("changes", [payload])
+    if not isinstance(changes, list) or not changes:
+        raise ValueError("Select at least one crop to rebuild.")
 
+    available = {region_key(item["page"], item["caption"]): item for item in candidates}
     old_regions = {region_key(item["page"], item["caption"]): item for item in baseline["regions"]}
     regions = {region_key(item["page"], item["caption"]): item for item in latest["regions"]}
-    if regions.get(key) != old_regions.get(key):
-        raise ValueError("This crop changed in a newer conversion. Open that conversion to edit it.")
-    regions[key] = {
-        **regions.get(key, {}),
-        "page": page, "kind": selected.get("kind", "figure"), "caption": selected["caption"],
-        "bbox_pt": changes.get("bbox_pt"), "description": description.strip(),
-    }
-    if selected.get("unlabelled"):
-        regions[key]["unlabelled"] = True
+    edited = set()
+    for change in changes:
+        if not isinstance(change, dict):
+            raise ValueError("Send crop coordinates for each selected figure.")
+        page, caption = change.get("page"), change.get("caption")
+        if type(page) is not int or not isinstance(caption, str):
+            raise ValueError("Choose a crop to update.")
+        key = region_key(page, caption)
+        if key in edited:
+            raise ValueError("Each figure can be corrected only once per rebuild.")
+        selected = available.get(key)
+        if selected is None:
+            raise ValueError("This crop is unavailable for editing.")
+        description = change.get("description")
+        if not isinstance(description, str) or not description.strip() or len(description) > 1000:
+            raise ValueError("Enter a short description of what the image shows.")
+        if regions.get(key) != old_regions.get(key):
+            raise ValueError("This crop changed in a newer conversion. Open that conversion to edit it.")
+        region = {
+            **regions.get(key, {}),
+            "page": page, "kind": selected.get("kind", "figure"), "caption": selected["caption"],
+            "bbox_pt": change.get("bbox_pt"), "description": description.strip(),
+        }
+        if selected.get("unlabelled"):
+            region["unlabelled"] = True
+        regions[key] = region
+        edited.add(key)
     profile = {**latest, "regions": list(regions.values())}
-    parse_regions(profile["regions"], analysis)
+    parsed = parse_regions(profile["regions"], analysis)
+    protected = {}
+    for item in analysis.get("automatic_crops", {}).get("items", []):
+        key = region_key(item["page"], item["caption"])
+        if item.get("status") == "applied" and key not in available and key not in old_regions and item.get("bbox_pt"):
+            protected.setdefault(item["page"], []).append(item["bbox_pt"])
+    for page, regions_on_page in parsed.items():
+        for region in regions_on_page:
+            if (region_key(page, region.caption) in edited
+                    and any(intersects(region.box, box) for box in protected.get(page, ()))):
+                raise ValueError(f"A crop on PDF page {page} overlaps a figure that already passed the crop check.")
     return profile
 
 

@@ -13,18 +13,18 @@ class ReviewTests(unittest.TestCase):
             "page_count": 1, "pages": [{"width_pt": 200, "height_pt": 200}],
             "automatic_crops": {"items": [{
                 "page": 1, "caption": "Illustration without a caption (1)", "bbox_pt": [10, 20, 40, 50],
-                "description": "Illustration from PDF page 1.", "unlabelled": True, "status": "applied",
+                "description": "Illustration from PDF page 1.", "unlabelled": True, "status": "needs_review",
             }]},
         }
         profile = {"regions": []}
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "test.epub"
-            with ZipFile(path, "w") as archive:
-                archive.writestr("EPUB/images/p1-1000-2000.png", b"image")
+            with ZipFile(path, "w"):
+                pass
             [item] = review_items(analysis, profile, path)
         self.assertTrue(item["unlabelled"])
-        self.assertEqual(item["asset"], "p1-1000-2000")
-        change = {**item, "description": "A workflow diagram."}
+        self.assertIsNone(item["asset"])
+        change = {**item, "bbox_pt": [10, 20, 40, 50], "description": "A workflow diagram."}
         revised = revised_profile(analysis, profile, profile, [item], change)
         self.assertTrue(revised["regions"][0]["unlabelled"])
 
@@ -42,7 +42,7 @@ class ReviewTests(unittest.TestCase):
                          {"suggestion": suggestion})
         detector.detect.assert_not_called()
 
-    def test_review_lists_rendered_and_unreviewed_figures(self):
+    def test_review_lists_only_figures_that_need_a_crop_check(self):
         profile = {
             "regions": [
                 {"page": 1, "kind": "figure", "caption": "Figure 1-1", "bbox_pt": [10, 20, 40, 50],
@@ -52,16 +52,44 @@ class ReviewTests(unittest.TestCase):
         }
         candidates = [
             {"type": "figure", "label": label, "possible_inline_reference": inline}
-            for label, inline in (("1-1", False), ("1-2", False), ("1-3", False), ("1-4", True))
+            for label, inline in (("1-1", False), ("1-2", False), ("1-3", False), ("1-4", True),
+                                  ("1-5", False), ("1-6", False))
         ]
+        automatic = {"items": [
+            {"page": 1, "caption": "Figure 1-5", "status": "applied", "bbox_pt": [60, 25, 90, 50]},
+            {"page": 1, "caption": "Figure 1-6", "status": "applied", "bbox_pt": [100, 25, 135, 50]},
+        ]}
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "test.epub"
             with ZipFile(path, "w") as archive:
                 archive.writestr("EPUB/images/p1-1000-2000.png", b"image")
-            items = review_items({"layout": {"pages": [{"page": 1, "caption_candidates": candidates}]}}, profile, path)
-        self.assertEqual([item["caption"] for item in items], ["Figure 1-1", "Figure 1-2"])
-        self.assertEqual(items[0]["asset"], "p1-1000-2000")
-        self.assertIsNone(items[1]["bbox_pt"])
+                archive.writestr("EPUB/images/p1-6000-2500.png", b"image")
+                archive.writestr("EPUB/images/p1-10000-2500.png", b"image")
+                archive.writestr("EPUB/section-001.xhtml",
+                                 '<main><figure id="p1-10000-2500" data-review="caption_not_matched"/></main>')
+            analysis = {"layout": {"pages": [{"page": 1, "caption_candidates": candidates}]},
+                        "automatic_crops": automatic}
+            items = review_items(analysis, profile, path)
+        self.assertEqual([item["caption"] for item in items], ["Figure 1-2", "Figure 1-6"])
+        self.assertIsNone(items[0]["bbox_pt"])
+        self.assertEqual(items[1]["reason"], "caption_not_matched")
+
+    def test_batch_validates_all_regions_before_returning_a_revision(self):
+        analysis = {"page_count": 1, "pages": [{"width_pt": 200, "height_pt": 200}]}
+        profile = {"regions": []}
+        changes = [
+            {"page": 1, "caption": "Figure 1-1", "bbox_pt": [10, 15, 55, 60], "description": "First."},
+            {"page": 1, "caption": "Figure 1-2", "bbox_pt": [10, 80, 55, 120], "description": "Second."},
+        ]
+        result = revised_profile(analysis, profile, profile, changes, {"changes": changes})
+        self.assertEqual([r["caption"] for r in result["regions"]], ["Figure 1-1", "Figure 1-2"])
+        for invalid, reason in [
+            (changes[:1] * 2, "only once"),
+            ([changes[0], {**changes[1], "bbox_pt": [20, 20, 40, 40]}], "overlaps"),
+        ]:
+            with self.assertRaisesRegex(ValueError, reason):
+                revised_profile(analysis, profile, profile, changes, {"changes": invalid})
+        self.assertEqual(profile["regions"], [])
 
     def test_stale_edit_is_rejected_and_other_regions_are_preserved(self):
         analysis = {"page_count": 1, "pages": [{"width_pt": 200, "height_pt": 200}]}

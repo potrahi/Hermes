@@ -114,11 +114,13 @@ Hermes saves uploads and job history in `output/web-jobs/` by default. After a s
 
 ### Review crops in the browser
 
-Open a completed conversion and select **Review crops**. Choose a detected figure or table caption, or an equation already registered in the book profile. Hermes shows the source PDF page beside the crop stored in the EPUB or reconstructed page text. Draw a rectangle around the content or edit its four bounds in PDF points, then enter a description and select **Save and rebuild EPUB**.
+Open a completed conversion and select **Review crops**. The list contains figures with missing crops or unresolved crop checks. Draw a rectangle on the source page or enter its bounds in PDF points. Add or edit the description, then select the next figure. The browser keeps each valid draft for that conversion, including after a reload. Choose **Apply drafts and rebuild EPUB** to apply all saved drafts in one revision.
 
-Hermes saves an editable, fingerprinted profile in `output/web-jobs/book-profiles/` and starts a revision from the original upload. The previous conversion remains in the history with its downloads. Matching uploads use the saved profile automatically. The crop editor also lets you preserve an unreviewed table as an image. Existing structured table grids can be edited in the profile JSON.
+Hermes saves an editable, fingerprinted profile in `output/web-jobs/book-profiles/` and starts a revision from the original upload. The previous conversion remains in the history with its downloads. Matching uploads use the saved profile automatically. Use the profile JSON to edit structured table grids or equation regions.
 
-### Set the reading order of two-column pages
+### Preserve reading order on multicolumn pages
+
+Hermes detects stable gutters on densely typeset pages and in indexes and glossaries. It completes each column before continuing to the next one and leaves full-width introductions outside the column group. Index rows retain their order and indentation. A book profile can override the detected order.
 
 Add a `reading_order` list to a fingerprinted book profile. Each entry applies to a vertical band on one 1-based PDF page. The coordinates are PDF points from the top left. Leave full-width titles, tables, and notes outside the two-column bands.
 
@@ -128,7 +130,7 @@ Add a `reading_order` list to a fingerprinted book profile. Each entry applies t
 ]
 ```
 
-`band_pt` is `[top, bottom]` and `gutter_pt` is `[left, right]` across the space between columns. Hermes reads the left column before the right by default. Set `"direction": "rtl"` to read the right column first. Use separate, non-overlapping bands if full-width text separates two stretches of columns. Unlisted pages use the default reading order.
+`band_pt` is `[top, bottom]` and `gutter_pt` is `[left, right]` across the space between columns. Hermes reads the left column before the right by default. Set `"direction": "rtl"` to read the right column first. Use separate, non-overlapping bands if full-width text separates two stretches of columns. On unlisted pages Hermes uses detected columns when their geometry is consistent.
 
 Preview the page with `--profile` and `--format json` to check block order, or with `--format review` to check the reported result. Browser conversions use matching profiles from the profiles directories described above. If extracted text or a reviewed crop crosses a band edge or occupies the gutter, Hermes reports `needs_review` with the conflicting boxes, uses its default reading order for that page, and links to the original page in a full EPUB.
 
@@ -170,7 +172,7 @@ Add a region with `"kind": "equation"` to the book's fingerprinted profile. Use 
 
 Omit `mathml` to preserve the equation as a PNG with the description as alternate text. Include it only after checking the symbols and their order against the PDF. Hermes supports a subset of Presentation MathML that covers ordinary tokens, grouped expressions, fractions, indices, roots, under and over scripts, and matrices. It embeds the crop and description as MathML fallbacks and marks the corresponding chapter in the EPUB manifest. [EPUB 3.3](https://www.w3.org/TR/epub-33/#sec-xhtml-mathml) · [Apple Books accessibility guidance](https://help.apple.com/itc/booksassetguide/en.lproj/itcc20886c20.html)
 
-Use this method for equations on their own line. Select the entire expression. A crop that cuts through an extracted text span produces an error so you can adjust it before export. Formula recognition and conversion of inline expressions are outside this workflow. The review report lists the source boxes, descriptions, and export format. Use **Review crops** to update the rectangle or description after conversion, and edit the profile JSON to update the MathML.
+Use this method for equations on their own line. Select the entire expression. A crop that cuts through an extracted text span produces an error so you can adjust it before export. Formula recognition and conversion of inline expressions are outside this workflow. The review report lists the source boxes, descriptions, and export format. Edit the rectangle, description, or MathML in the book profile.
 
 ### Suggest and apply figure crops locally
 
@@ -200,7 +202,7 @@ Hermes can extend a crop slightly to include a cut internal label or vector fram
 
 When the configured model cannot load or process a page, Hermes finishes preparing the EPUB with saved corrections and source-page links for illustrations it cannot crop safely. The browser keeps the download available and shows the model warning and diagnostic log. Full CLI exports print the warning to standard error. Use `--review-output` to save the figure decisions and the model error with a CLI export.
 
-Open a conversion and select **Review crops → Suggest crop** to preview a proposed rectangle for a figure with a detected caption. Adjust the rectangle or description and click **Save and rebuild EPUB** to store a reviewed correction. The crop editor also lists automatically inserted uncaptioned images for manual corrections.
+Open a conversion and select **Review crops → Suggest crop** to preview a proposed rectangle for a figure with a detected caption. Adjust the suggested draft and continue to any other figure that needs attention. Apply the drafts together when ready.
 
 ## Conversion workflow
 

@@ -60,7 +60,7 @@
       </div>
       <p id="review-message" class="muted" role="status"></p>
       <form id="review-form" hidden>
-        <label for="review-item">Figure, table, or equation</label>
+        <label for="review-item">Figure needing a crop check</label>
         <select id="review-item"></select>
         <div class="review-comparison" id="review-comparison" hidden>
           <figure>
@@ -80,17 +80,19 @@
           <legend>Crop bounds in PDF points</legend>
           <p class="muted">Draw a rectangle on the source page or enter the bounds below.</p>
           <div class="crop-fields">
-            <label>Left <input id="crop-left" type="number" required min="0" step="0.01"></label>
-            <label>Top <input id="crop-top" type="number" required min="0" step="0.01"></label>
-            <label>Right <input id="crop-right" type="number" required min="0" step="0.01"></label>
-            <label>Bottom <input id="crop-bottom" type="number" required min="0" step="0.01"></label>
+            <label>Left <input id="crop-left" type="number" min="0" step="0.01"></label>
+            <label>Top <input id="crop-top" type="number" min="0" step="0.01"></label>
+            <label>Right <input id="crop-right" type="number" min="0" step="0.01"></label>
+            <label>Bottom <input id="crop-bottom" type="number" min="0" step="0.01"></label>
           </div>
         </fieldset>
         <label for="crop-description">Image description</label>
-        <textarea id="crop-description" required maxlength="1000" rows="2"></textarea>
+        <textarea id="crop-description" maxlength="1000" rows="2"></textarea>
         <p id="review-error" class="error" role="alert" hidden></p>
         <button type="button" id="suggest-crop" class="secondary" hidden>Suggest crop</button>
-        <button type="submit" class="primary" id="save-revision" disabled>Save and rebuild EPUB</button>
+        <button type="button" id="discard-crop" class="secondary" disabled>Discard this draft</button>
+        <p id="review-draft-count" class="muted" role="status"></p>
+        <button type="submit" class="primary" id="save-revision" disabled>Apply drafts and rebuild EPUB</button>
       </form>
     </section>
     <section class="history" aria-labelledby="history-heading">
