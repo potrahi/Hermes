@@ -9,6 +9,10 @@ from xml.etree import ElementTree
 from .layout import profile_layout
 
 
+PORTABLE_POPPLER = Path(__file__).resolve().parent.parent / "tools" / "poppler" / "Library" / "bin"
+POPPLER_TOOLS = ("pdfinfo", "pdftohtml", "pdftoppm")
+
+
 def inspect_pdf(source: Path, poppler_bin: Path | None = None, *, include_layout: bool = False) -> dict:
     """Collect source evidence without modifying or rendering the PDF."""
     report, _, _ = inspect_document(source, poppler_bin, include_layout=include_layout)
@@ -98,9 +102,14 @@ def inspect_document(source: Path, poppler_bin: Path | None = None, *, include_l
 def poppler_directory(directory: Path | None) -> Path:
     if directory is not None:
         return directory
+    if all(shutil.which(str(PORTABLE_POPPLER / name)) for name in POPPLER_TOOLS):
+        return PORTABLE_POPPLER
     pdftohtml = shutil.which("pdftohtml")
     if pdftohtml is None:
-        raise ValueError("Poppler's pdftohtml was not found on PATH. Use --poppler-bin.")
+        raise ValueError(
+            "Poppler's pdftohtml was not found. Install portable Poppler under tools/poppler, "
+            "add its binary directory to PATH, or use --poppler-bin."
+        )
     return Path(pdftohtml).parent
 
 

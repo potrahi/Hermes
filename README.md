@@ -19,11 +19,13 @@ Default `ebook-convert` in Calibre 9.9.0 produced EPUB 2 files with 210 and 548 
 
 ## Run the PDF inspector
 
-From the project root, use Python 3.11 or later and a Poppler installation that includes both `pdftohtml` and `pdfinfo`. Place its binary directory on PATH or pass it explicitly with `--poppler-bin`. On this Windows setup, the tools bundled with Calibre are available in the directory shown below.
+Hermes needs Python 3.11 or later and three Poppler utilities. `pdfinfo` reads metadata, `pdftohtml` extracts text and layout, and `pdftoppm` renders pages and crops. The Calibre application is optional.
+
+On Windows, unpack the [portable Poppler distribution](https://github.com/oschwartz10612/poppler-windows/releases) so the executables are under `tools/poppler/Library/bin` and its `share` directory also sits under `tools/poppler`. Hermes detects this setup automatically. You can also put Poppler on PATH or override the location with `--poppler-bin`.
 
 ```powershell
 New-Item -ItemType Directory -Force output | Out-Null
-python -m hermes inspect "books/Designing Data Intensive Applications.pdf" --poppler-bin "C:\Program Files\Calibre2\app\bin" > output/ddia-inspection.json
+python -m hermes inspect "books/Designing Data Intensive Applications.pdf" > output/ddia-inspection.json
 ```
 
 The JSON report includes the source fingerprint, PDF metadata, page sizes, text coverage, text spans containing links, fonts, and bookmarks with their nesting depth. Page numbers are 1-based PDF file positions. A page without extracted text is a candidate for visual review. Page geometry and font sizes reflect the values reported by Poppler. Store local reports under `output/`.
@@ -35,8 +37,8 @@ The layout profile compares margin text and page-number sequences across multipl
 ## Preview a chapter
 
 ```powershell
-python -m hermes preview "books/Designing Data Intensive Applications.pdf" --pages 133 166 --poppler-bin "C:\Program Files\Calibre2\app\bin" > output/ddia-chapter-4.html
-python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --poppler-bin "C:\Program Files\Calibre2\app\bin" > output/toolkit-chapter-3.html
+python -m hermes preview "books/Designing Data Intensive Applications.pdf" --pages 133 166 > output/ddia-chapter-4.html
+python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 > output/toolkit-chapter-3.html
 ```
 
 Both ends of the page range are inclusive. Open the HTML in a browser. Use `--format json` to get the same blocks and their PDF coordinates, including both source regions when a paragraph crosses a page break. The preview retains headings, lists, emphasis, inline superscripts, and recognized monospace code. It collapses unresolved diagrams, tables, and other technical material in the HTML and flags uncertain line-end hyphens in the JSON.
@@ -48,7 +50,7 @@ Links to sections and captions require a matching PDF destination and a recovera
 Pass `--regions` to reconstruct tables and render figures from reviewed PDF coordinates. The [benchmark region files](benchmarks/regions/) identify regions by PDF fingerprint and 1-based page number. A table specifies increasing row and column boundaries in PDF points. A figure specifies `bbox_pt` as `[left, top, right, bottom]`. Each entry supplies the source caption label and a short description used for image alternative text. Figures require `pdftoppm` alongside the other Poppler tools.
 
 ```powershell
-python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --regions benchmarks/regions/toolkit.json --poppler-bin "C:\Program Files\Calibre2\app\bin" > output/toolkit-chapter-3.html
+python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --regions benchmarks/regions/toolkit.json > output/toolkit-chapter-3.html
 ```
 
 Hermes preserves the source caption and its link target. A table with unreadable cells or text that crosses a grid boundary is preserved as a PNG crop and flagged in the JSON report. The HTML embeds crops so the preview can be opened as a single file. Regions for a new PDF edition must be checked against that edition's fingerprint and coordinates.
@@ -58,7 +60,7 @@ Hermes preserves the source caption and its link target. A table with unreadable
 Pass `--profile` to apply a version 1 JSON book profile for a specific PDF fingerprint. The [Toolkit profile](benchmarks/profiles/toolkit.json) shows all four parts. `metadata` overrides book fields. `headings` targets a block ID from the JSON preview and can change the heading text, level, or both. Add `expected_text` to catch a heading that has changed since review. Define crop bounds inline in `regions` or reference a standalone `regions_file` relative to the profile. `reviews` records a decision for a particular block ID and review flag.
 
 ```powershell
-python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --profile benchmarks/profiles/toolkit.json --format review --poppler-bin "C:\Program Files\Calibre2\app\bin" > output/toolkit-review.json
+python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --profile benchmarks/profiles/toolkit.json --format review > output/toolkit-review.json
 ```
 
 A review decision uses `accept` to record a verified result or `defer` to keep an issue open with a reason. The compact review output includes source page numbers and bounding boxes, accepted decisions, unresolved links, and corrections that could not be applied. Corrections for pages outside the selected range are skipped. The heading's original label remains available for resolving links after a rename.
@@ -68,9 +70,8 @@ A review decision uses `accept` to record a verified result or `defer` to keep a
 `export` uses the same PDF range and corrections as the preview. Each sample contains one chapter with a nested table of contents, responsive styles, copyable code, links, notes, tables, and any reviewed figures from that chapter. Figure PNGs are packaged as separate EPUB resources. Unresolved technical text remains visible in the chapter, and the review report is available separately through `preview --format review`.
 
 ```powershell
-$poppler = "C:\Program Files\Calibre2\app\bin"
-python -m hermes export "books/Designing Data Intensive Applications.pdf" --pages 133 166 --profile benchmarks/profiles/ddia.json --poppler-bin $poppler --output output/ddia-chapter-4.epub
-python -m hermes export "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --profile benchmarks/profiles/toolkit.json --poppler-bin $poppler --output output/toolkit-chapter-3.epub
+python -m hermes export "books/Designing Data Intensive Applications.pdf" --pages 133 166 --profile benchmarks/profiles/ddia.json --output output/ddia-chapter-4.epub
+python -m hermes export "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --pages 105 146 --profile benchmarks/profiles/toolkit.json --output output/toolkit-chapter-3.epub
 java -jar "tmp/epubcheck/epubcheck-5.3.0/epubcheck.jar" "output/ddia-chapter-4.epub" --failonwarnings
 java -jar "tmp/epubcheck/epubcheck-5.3.0/epubcheck.jar" "output/toolkit-chapter-3.epub" --failonwarnings
 ```
@@ -82,8 +83,8 @@ The validation commands assume an extracted EPUBCheck 5.3.0 release under `tmp/e
 Use `--full` in place of `--pages` to build a complete book. Hermes uses PDF page 1 for the cover and uses outline entries to split major sections and chapters. It links headings and captions across sections and adds an EPUB page list keyed to 1-based PDF file positions. Pages with unresolved technical material can include a link to an embedded image of the original page. The image opens as supplemental content in readers that support non-linear EPUB sections. [Apple Books Asset Guide](https://help.apple.com/itc/booksassetguide/en.lproj/static.html)
 
 ```powershell
-python -m hermes export "books/Designing Data Intensive Applications.pdf" --full --profile benchmarks/profiles/ddia.json --poppler-bin $poppler --output output/ddia-full.epub --review-output output/ddia-full-review.json
-python -m hermes export "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --full --profile benchmarks/profiles/toolkit.json --poppler-bin $poppler --output output/toolkit-full.epub --review-output output/toolkit-full-review.json
+python -m hermes export "books/Designing Data Intensive Applications.pdf" --full --profile benchmarks/profiles/ddia.json --output output/ddia-full.epub --review-output output/ddia-full-review.json
+python -m hermes export "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --full --profile benchmarks/profiles/toolkit.json --output output/toolkit-full.epub --review-output output/toolkit-full-review.json
 ```
 
 The full-book report inventories every PDF page and records blank pages, image-only pages, and pages with supplemental source images. It also records open block issues and unresolved PDF links. The two full editions are working conversions that still have unreviewed technical content. Use EPUBCheck on the `-full.epub` outputs as well as the samples.
@@ -93,7 +94,7 @@ The full-book report inventories every PDF page and records blank pages, image-o
 ```powershell
 Set-Location 'E:\Projects\Hermes'  # Replace with your project directory if needed.
 python --version
-python -m hermes serve --poppler-bin "C:\Program Files\Calibre2\app\bin"
+.venv/Scripts/python.exe -m hermes serve
 ```
 
 Open `http://127.0.0.1:8765/` in a browser on the same computer. Choose or drop a PDF, then select **Convert to EPUB**. The app shows the progress of each job and provides the EPUB, PDF analysis, and review report when it completes. The browser uses plain HTML, CSS, and JavaScript. The server uses the Python standard library and the same Poppler tools as the CLI.
@@ -104,7 +105,7 @@ Keep PowerShell open while using Hermes. The server prints its address and log p
 | --- | --- |
 | `No module named hermes` | Run the command from the directory containing `README.md` and the `hermes` folder. |
 | `python` is unavailable or an older version | Hermes needs Python 3.11 or later. On Windows, try `py -3 --version` and use `py -3 -m hermes serve` with the same arguments if that command selects a compatible version. |
-| A Poppler executable is missing | Use the directory that contains `pdfinfo`, `pdftohtml`, and `pdftoppm` as `--poppler-bin`. The Calibre path above is specific to this Windows setup. Omit the flag if Poppler is on PATH. |
+| A Poppler executable is missing | Use the directory that contains `pdfinfo`, `pdftohtml`, and `pdftoppm` as `--poppler-bin`. Omit the flag if Poppler is under `tools/poppler/Library/bin` or on PATH. |
 | The port is already in use | Open the reported port if Hermes is already running. If another application uses it, add `--port 8766`. For a second Hermes instance, also set a different `--jobs-dir`. |
 
 Startup and server errors are recorded in `output/web-jobs/server.log` by default. The startup command also prints errors to PowerShell, including cases where the log directory cannot be written. Failed conversions show a short error and a **Download diagnostic log** link when the worker log is available. Each attempt retains its own `worker.log` under `output/web-jobs/<job-id>/attempt-<number>/`.
@@ -176,7 +177,7 @@ Use this method for equations on their own line. Select the entire expression. A
 On Windows, run `./scripts/install-crop-model.ps1` once from PowerShell in the project directory. The setup installs the CPU runtime into `.venv` and downloads the pinned PP-DocLayout-S model into `models/PP-DocLayout-S/`. Browser conversions and full CLI exports use this local model automatically after setup. Use `--crop-model` to select a different local model directory. [PP-DocLayout-S model card](https://huggingface.co/PaddlePaddle/PP-DocLayout-S)
 
 ```powershell
-.venv/Scripts/python.exe -m hermes serve --poppler-bin "C:\Program Files\Calibre2\app\bin"
+.venv/Scripts/python.exe -m hermes serve
 ```
 
 Upload a PDF as usual. Hermes inspects PDF image objects and groups nearby drawing paths, then runs PP-DocLayout-S on pages with likely artwork, a figure caption, or scan content. It combines near-duplicate candidates and filters outer-margin decorations. The **Review report** records these candidates under `automatic_crops.discovery`, with source coordinates and the evidence that produced each one. The source PDF and the page images stay on the computer.

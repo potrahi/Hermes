@@ -25,6 +25,10 @@ Hermes will turn technical PDFs into reflowable EPUB 3.3 books for Apple Books. 
 | Automated checks done | 15a–15g. Automate the complete illustration crop workflow | Find, crop, validate, and insert illustrations from a single PDF upload | All 24 reference figures pass. Every detected figure caption in the complete Inmon and Toolkit exports has an attached crop. Apple Books spot checks remain open. |
 | Planned | 16. Complete the PDF-to-EPUB workflow | Automatic page classification, OCR selection, and layout recovery, with the source preserved when a decision is uncertain | Convert representative PDFs without profiles and compare reading order, figures, formulas, and tables with reviewed reference pages. |
 
+## Windows restart checkpoint
+
+The Windows CLI and browser server can use the project-local Poppler binaries under `tools/poppler/Library/bin`. A conversion with the above-caption control PDF and the 24-figure reference run passed with portable Poppler. The next device check is step 14. Step 16 remains the broader workflow milestone.
+
 ## Illustration crop plan
 
 The user supplies a PDF and receives one EPUB containing its photos, diagrams, and charts at the right points in the text. Hermes handles page selection, bounds, captions, checks, and packaging locally. Routine conversion requires zero clicks in the crop editor. The editor remains available for optional corrections.
