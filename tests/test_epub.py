@@ -12,6 +12,32 @@ from hermes.prose import Run
 
 
 class EpubTests(unittest.TestCase):
+    def test_original_links_are_reserved_for_unresolved_page_content(self):
+        report = {"pages_without_text": [], "layout": {"pages": [
+            {"page": 2, "flags": ["body_geometry_shift"]},
+            {"page": 5, "flags": ["body_geometry_shift"]},
+        ]}, "automatic_crops": {
+            "items": [{"page": 2, "status": "applied"}, {"page": 4, "status": "needs_review"}],
+            "discovery": {"pages": [
+                {"page": page, "signals": ["pdf_image"], "candidates": [
+                    {"sources": ["pdf_image"], "bbox_pt": [25, 30, 95, 98]},
+                ]}
+                for page in (2, 3)
+            ]},
+        }}
+        blocks = [
+            {"kind": "figure", "runs": [], "source_regions": [{"page": 2, "bbox_pt": [20, 20, 110, 110]}]},
+            *({"kind": "paragraph", "runs": [Run("Readable text")], "source_regions": [{"page": number}]}
+              for number in (3, 4, 5)),
+        ]
+        sections = [Section("Example", 2, 5, 0)]
+        inventory = page_inventory(SimpleNamespace(report=report), blocks, sections)
+        markers = [block for block in insert_page_markers(blocks, sections[0], inventory) if block["kind"] == "pagebreak"]
+        self.assertEqual([marker.get("original") for marker in markers],
+                         [None, "source-0003.xhtml", "source-0004.xhtml", None])
+        self.assertEqual(inventory[3]["fallback_reason"], "unmatched_illustration")
+        self.assertEqual(inventory[4]["fallback_reason"], "figure_crop_needs_review")
+
     def test_captionless_drawing_page_is_preserved_when_model_fails(self):
         automatic = {
             "error": "Model unavailable",

@@ -1,10 +1,12 @@
 import re
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from .crop_detection import add_automatic_crops
 from .contents import printed_contents
 from .equations import equation_report
+from .figure_discovery import area
 from .inspection import render_pdf_page
 from .links import resolve_links
 from .ocr import SOURCE_IMAGE_STATES, recover_page
@@ -97,6 +99,7 @@ def page_inventory(prepared, blocks, sections, contents_pages=()):
                 inventory[page] = {"page": page, "status": "reflowed", "section": section.title}
 
     fallback = {}
+    placed_art = defaultdict(list)
     for block in blocks:
         caption = "".join(run.text for run in block["runs"]).lower()
         if block["kind"] == "review" or (
@@ -104,9 +107,12 @@ def page_inventory(prepared, blocks, sections, contents_pages=()):
         ):
             for region in block["source_regions"]:
                 fallback[region["page"]] = "unreviewed_technical_content"
-    for page in report["layout"]["pages"]:
-        if "body_geometry_shift" in page["flags"]:
-            fallback.setdefault(page["page"], "layout_shift")
+        if block["kind"] in ("figure", "table", "equation"):
+            for region in block["source_regions"]:
+                if region.get("bbox_pt"):
+                    placed_art[region["page"]].append(region["bbox_pt"])
+                if "caption_not_matched" in block.get("review_flags", ()):
+                    fallback.setdefault(region["page"], "figure_crop_needs_review")
     for entry in report.get("reading_order", []):
         if entry["status"] == "needs_review":
             fallback[entry["page"]] = "column_boundaries_need_review"
@@ -114,15 +120,19 @@ def page_inventory(prepared, blocks, sections, contents_pages=()):
     for page in contents_pages:
         fallback[page] = "printed_contents"
     for entry in automatic.get("items", []):
-        reason = "automatic_figure_crop" if entry["status"] == "applied" else "figure_crop_needs_review"
-        fallback.setdefault(entry["page"], reason)
+        if entry["status"] != "applied":
+            fallback.setdefault(entry["page"], "figure_crop_needs_review")
     for entry in automatic.get("discovery", {}).get("pages", []):
-        if "figure_caption" not in entry["signals"] and any(
-            "pdf_image" in candidate["sources"] or candidate.get("model_confidence", 0) >= 0.75
-            or (automatic.get("error") and "pdf_drawing" in candidate["sources"])
-            for candidate in entry["candidates"]
-        ):
-            fallback.setdefault(entry["page"], "unmatched_illustration")
+        page = entry["page"]
+        if "figure_caption" in entry["signals"] or page in fallback:
+            continue
+        for candidate in entry["candidates"]:
+            sources = candidate["sources"]
+            credible = ("pdf_image" in sources or candidate.get("model_confidence", 0) >= .75
+                        or (automatic.get("error") and "pdf_drawing" in sources))
+            if credible and not artwork_is_placed(candidate.get("bbox_pt"), placed_art[page]):
+                fallback[page] = "unmatched_illustration"
+                break
 
     for page, reason in fallback.items():
         if page != 1:
@@ -158,6 +168,14 @@ def page_inventory(prepared, blocks, sections, contents_pages=()):
         inventory[page].update(status=status)
         inventory[page].pop("fallback_reason", None)
     return inventory
+
+
+def artwork_is_placed(box, regions):
+    if not box:
+        return False
+    left, top, right, bottom = box
+    return any(max(0, min(right, x2) - max(left, x1)) * max(0, min(bottom, y2) - max(top, y1))
+               >= area(box) * .90 for x1, y1, x2, y2 in regions)
 
 
 def insert_page_markers(blocks, section, inventory):

@@ -243,3 +243,10 @@ The four complete EPUB exports used automatic column detection on 82 pages. DDIA
 PDF page 2 is the original back cover. Its synopsis, endorsements, and publisher details use different columns and typefaces. Hermes recognizes the cover by its title, ISBN, and price and includes a source image in the reading flow. The 15 endorsements on PDF pages 3–6 are reflowable quotations with separate author credits. The right-aligned text uses line spacing and shared right edges to distinguish each quote and credit. The Jordan Tigani credit remains complete across two source lines.
 
 The five-page sample and complete book passed EPUBCheck. All seven Fundamentals figure references passed, with identical crop decisions and index reading-order results compared with the previous full export.
+### Remove reading artifacts from the complete EPUBs
+
+Source geometry confirmed that the isolated Roman numerals and compact running titles appearing in review boxes were page furniture. The original PDF also confirmed one list marker on rows where text extraction emitted two coincident symbols or two copies inside one span. The EPUB now consumes the leading copies in its list markup and preserves symbols inside item text. A less-indented paragraph at the start of the next page begins outside the preceding list.
+
+An applied crop or a body geometry shift alone no longer adds a link to the original page. A captionless artwork candidate already covered by an exported figure also needs no supplemental link. The control export with the model unavailable retained working links for three unresolved illustrations.
+
+The four complete exports dropped 682 source-page links, removed duplicate markers from 1,125 list items, and cleared 14 Roman folio review boxes. The exported figure decisions and column layouts matched the prior books. All 23 reference figures passed, and EPUBCheck reported no errors or warnings for the four books or the missing-model control.
