@@ -38,6 +38,9 @@ def score_page(blocks, reference, outcomes):
         label = expected["caption"]
         rectangle = expected["bbox_pt"]
         result = {"caption": label, "reference_bbox_pt": rectangle}
+        outcome = outcomes.get(label, {})
+        if "retry" in outcome:
+            result["retry"] = outcome["retry"]
         matches = []
         for index, block in figures.items():
             bounds = block["source_regions"][0]["bbox_pt"]
@@ -50,7 +53,6 @@ def score_page(blocks, reference, outcomes):
                 matches.append((iou, coverage, index, bounds))
         if not matches:
             result["status"] = "missing"
-            outcome = outcomes.get(label)
             if outcome:
                 result["reason"] = outcome.get("reason", outcome["status"])
         else:

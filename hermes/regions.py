@@ -156,7 +156,10 @@ def recover_table(spans, region):
 
 
 def render_crop(source, page, box, directory):
-    scale = 3
+    return base64.b64encode(render_crop_png(source, page, box, directory)).decode("ascii")
+
+
+def render_crop_png(source, page, box, directory, *, scale=3):
     left, top = (math.floor(value * scale) for value in box[:2])
     right, bottom = (math.ceil(value * scale) for value in box[2:])
     png = run_poppler(
@@ -167,7 +170,7 @@ def render_crop(source, page, box, directory):
     )
     if not png.startswith(b"\x89PNG\r\n\x1a\n"):
         raise ValueError(f"Poppler did not render a PNG for PDF page {page}.")
-    return base64.b64encode(png).decode("ascii")
+    return png
 
 
 def build_region(region, source, page, fonts, directory):

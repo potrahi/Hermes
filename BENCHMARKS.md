@@ -88,3 +88,12 @@ Corrected two reading anchors in Fundamentals on pages 60 and 120 against the or
 | 15d | With saved profiles | 12 / 13 | 4 / 11 | 6 | 2 | 0 |
 
 The uncaptioned control now appears between the two source paragraphs. On Fundamentals page 312, Figure 8-11 now attaches to its two-line printed caption while the footnote that mentions the same number stays separate. The slice export preserved both illustrations on page 60 and their distinct captions in reading order. EPUBCheck passed both the captionless and Fundamentals slice exports. On the holdout, five figures remain missing and two inserted crops still fall short of the reference coverage threshold.
+
+### Validation and focused retries after 15e
+
+| Settings | Development passes | Holdout passes | Missing | Inserted crops needing review | Extra |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Without saved profiles | 11 / 13 | 6 / 11 | 7 | 0 | 0 |
+| With saved profiles | 12 / 13 | 6 / 11 | 6 | 0 | 0 |
+
+Keeping the safe margins on each edge independently brought both Fundamentals figures on pages 120 and 121 above the coverage threshold. The focused retry recovered a weak match in a controlled test. In the book sample, every retried reference figure remained unresolved because of low confidence, overlapping text, or no matching detection in the focused window. The Toolkit slice kept a source-page link for its unresolved Figure 3-13, and the review report recorded both attempts. EPUBCheck passed the Fundamentals and Toolkit slice exports with no errors or warnings.

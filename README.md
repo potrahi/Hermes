@@ -185,6 +185,8 @@ Hermes applies a crop when it can safely match a detected caption to a nearby il
 
 Hermes assigns images to captions one-to-one on each page, using distance, horizontal alignment, and any configured column bands. It keeps the printed caption as text, including wrapped lines, and preserves whether it appeared above or below the illustration. Hermes can also insert an uncaptioned native image at its source position when image or drawing evidence supports it and the rectangle is clear of nearby prose. Uncaptioned images receive alternate text referencing the source page.
 
+Before inserting a captioned figure, Hermes checks for clipping against embedded image bounds, overlapping prose, and duplicate crops. If the first match cannot be confirmed, Hermes reruns the detector once on a higher-resolution window around the figure or caption. It adds the crop only if the new match passes the same checks. For unresolved captions, the EPUB links to the original PDF page and the review report records both attempts under `automatic_crops.items`.
+
 Open a conversion and select **Review crops → Suggest crop** to preview a proposed rectangle for a figure with a detected caption. Adjust the rectangle or description and click **Save and rebuild EPUB** to store a reviewed correction. The crop editor also lists automatically inserted uncaptioned images for manual corrections. For a noninteractive CLI conversion use `export --full --crop-model models/PP-DocLayout-S` with the usual arguments.
 
 ## Conversion workflow

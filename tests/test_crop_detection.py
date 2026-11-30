@@ -57,6 +57,8 @@ class CropDetectionTests(unittest.TestCase):
         match, reason = choose_crop([overlapping_caption, central], CAPTION, PAGE, boxes)
         self.assertIsNone(reason)
         self.assertEqual(match.box, (60, 78, 312, 229))
+        close_to_caption = Detection((62, 80, 310, 229), .92)
+        self.assertEqual(choose_crop([close_to_caption], CAPTION, PAGE, boxes)[0].box, (60, 78, 312, 230))
         different = Detection((60, 160, 180, 226), .9)
         self.assertEqual(choose_crop([central, different], CAPTION, PAGE, boxes),
                          (None, "ambiguous_detection"))
@@ -77,9 +79,11 @@ class CropDetectionTests(unittest.TestCase):
         )
         detector = Mock()
         detector.detect.return_value = [Detection((62, 80, 310, 227), .92)]
+        detector.detect_region.return_value = [Detection((62, 80, 310, 227), .91)]
         add_automatic_crops(source, detector, Mock())
         [item] = source.report["automatic_crops"]["items"]
         self.assertEqual(item["reason"], "crosses_extracted_text")
+        self.assertEqual(item["retry"]["reason"], "crosses_extracted_text")
         self.assertEqual(source.regions[2], [original])
 
         page.remove(page.find("text"))
@@ -87,6 +91,24 @@ class CropDetectionTests(unittest.TestCase):
         [item] = source.report["automatic_crops"]["items"]
         self.assertEqual((item["status"], item["description"]), ("applied", "A star schema."))
         self.assertEqual(source.regions[2][0], original)
+
+    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False)}, []))
+    def test_focused_detection_recovers_a_weak_match(self, geometry):
+        detector = Mock()
+        detector.detect.return_value = [Detection((62, 82, 308, 222), .65)]
+        detector.detect_region.return_value = [Detection((61, 80, 310, 226), .86)]
+        source = SimpleNamespace(
+            source=Path("book.pdf"), poppler_bin=None, regions={}, profile=BookProfile(), fonts={},
+            pages=[None, fromstring('<page number="2" />')],
+            report={"pages": [PAGE, PAGE], "layout": {"pages": [{"page": 2, "caption_candidates": [CAPTION]}]}},
+        )
+        add_automatic_crops(source, detector, Mock())
+        [item] = source.report["automatic_crops"]["items"]
+        self.assertEqual(item["retry"], {
+            "initial_reason": "low_confidence", "window_pt": (36, 56, 334, 230), "status": "applied",
+        })
+        self.assertEqual(item["boundary_sources"], ("focused_model",))
+        self.assertEqual(source.regions[2][0].box, (59, 78, 312, 228))
 
     @patch("hermes.crop_detection.document_geometry")
     def test_discovery_runs_on_unlabelled_art_and_skips_text_only_pages(self, geometry):

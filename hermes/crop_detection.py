@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from threading import Lock
 
 from .crop_boundaries import refine_scan_candidates
-from .figure_discovery import document_geometry, figure_candidates, same_region
+from .figure_discovery import area, document_geometry, envelope, figure_candidates, same_region
 from .inspection import render_pdf_page
 from .layout import CAPTION_PREFIX, normalized_heading, read_spans
-from .regions import Region, intersects
+from .regions import Region, intersects, render_crop_png
 
 
 LOGGER = logging.getLogger(__name__)
@@ -46,12 +46,19 @@ class CropDetector:
         self.model = None
 
     def detect(self, source, page, geometry, poppler_bin):
+        data = render_pdf_page(source, page, poppler_bin, scale=1300)
+        return self.detect_image(data, (0, 0, geometry["width_pt"], geometry["height_pt"]), page)
+
+    def detect_region(self, source, page, window, poppler_bin):
+        data = render_crop_png(source, page, window, poppler_bin, scale=4)
+        return self.detect_image(data, window, page)
+
+    def detect_image(self, data, bounds, page):
         try:
             import numpy as np
             from PIL import Image
         except ImportError as error:
             raise ValueError("Install the optional PaddleOCR runtime in the Python environment running Hermes.") from error
-        data = render_pdf_page(source, page, poppler_bin, scale=1300)
         try:
             with Image.open(io.BytesIO(data)) as image:
                 width, height = image.size
@@ -65,9 +72,9 @@ class CropDetector:
                     self.model = LayoutDetection(model_name=MODEL_NAME, model_dir=str(self.directory), device="cpu",
                                                  cpu_threads=2, enable_mkldnn=False)
                 [result] = self.model.predict(pixels, batch_size=1, threshold=SUGGEST_CONFIDENCE)
-            scale = (geometry["width_pt"] / width, geometry["height_pt"] / height)
+            scale = ((bounds[2] - bounds[0]) / width, (bounds[3] - bounds[1]) / height)
             return [
-                Detection(tuple(round(float(value) * scale[index % 2], 2)
+                Detection(tuple(round(bounds[index % 2] + float(value) * scale[index % 2], 2)
                                 for index, value in enumerate(item["coordinate"])), float(item["score"]))
                 for item in result["boxes"] if item["label"].lower() in IMAGE_LABELS
             ]
@@ -168,13 +175,24 @@ def choose_crop(detections, caption, geometry, caption_boxes):
 
 
 def padded_crop(best, geometry, caption_boxes):
-    # A small margin prevents the detector's rounding from cutting the original artwork.
-    x1, y1, x2, y2 = best.box
-    box = (max(0, x1 - 2), max(0, y1 - 2), min(geometry["width_pt"], x2 + 2),
-           min(geometry["height_pt"], y2 + 2))
-    if any(intersects(box, caption_box) for caption_box in caption_boxes):
-        box = best.box
-    return Detection(box, best.score, best.sources)
+    # Extend each edge independently. A caption below the figure should not
+    # remove the safety margin above or to the sides of the artwork.
+    bounds = expand_box(best.box, geometry, 2)
+    box = list(best.box)
+    for side, limit in enumerate(bounds):
+        trial = box.copy()
+        trial[side] = limit
+        for obstacle in caption_boxes:
+            if intersects(trial, obstacle) and not intersects(box, obstacle):
+                trial[side] = obstacle[(side + 2) % 4]
+        box = trial
+    return Detection(tuple(box), best.score, best.sources)
+
+
+def expand_box(box, geometry, margin):
+    x1, y1, x2, y2 = box
+    return (max(0, x1 - margin), max(0, y1 - margin), min(geometry["width_pt"], x2 + margin),
+            min(geometry["height_pt"], y2 + margin))
 
 
 def assign_crops(detections, captions, geometry, caption_boxes, bands):
@@ -220,6 +238,90 @@ def crosses_text(box, spans):
     return any(intersects(inner, span) and (
         span[0] < x1 - 1 or span[1] < y1 - 1 or span[2] > x2 + 1 or span[3] > y2 + 1
     ) for span in spans)
+
+
+def protected_prose(spans, font):
+    if not font:
+        return []
+    return [
+        span.evidence()["bbox_pt"] for span in spans
+        if span.font == (font["family"], font["size_pt"]) and len(span.text) >= 42
+    ]
+
+
+def crop_problem(match, region_boxes, spans, prose, images):
+    box = match.box
+    if any(similar_boxes(box, other) for other in region_boxes):
+        return "duplicate_crop"
+    if any(intersects(box, other) for other in region_boxes):
+        return "overlaps_existing_crop"
+    if crosses_text(box, spans):
+        return "crosses_extracted_text"
+    if any(intersects(box, other) for other in prose):
+        return "overlaps_body_prose"
+    if any(same_region(box, image, True) and area(envelope(box, image)) > area(box) * 1.07
+           for image in images if area(image) > area(box)):
+        return "possible_clipped_artwork"
+    if match.score < AUTO_CONFIDENCE and not match.confirmed_boundary:
+        return "low_confidence"
+    return None
+
+
+def retry_window(match, caption, geometry, caption_boxes, bands):
+    width, height = geometry["width_pt"], geometry["height_pt"]
+    bounds = caption_box(caption)
+    if match:
+        window = expand_box(match.box, geometry, 24)
+    else:
+        window = (max(0, min(bounds[0] - 24, width * .12)), max(0, bounds[1] - min(300, height * .5)),
+                  min(width, max(bounds[2] + 24, width * .88)), bounds[1])
+    x1, y1, x2, y2 = window
+    lane = column_at(bounds, bands)
+    if lane is not None:
+        band, side = lane
+        left, right = bands[band].gutter
+        x1, x2 = (x1, min(x2, left)) if side == 0 else (max(x1, right), x2)
+    neighbours = [box for box in caption_boxes if horizontal_overlap((x1, y1, x2, y2), box) > 0]
+    if match is None or match.box[3] <= bounds[1]:
+        y2 = min(y2, bounds[1])
+        anchor = match.box[1] if match else y2
+        y1 = max([y1, *(box[3] for box in neighbours if y1 < box[3] <= anchor)])
+    elif match.box[1] >= bounds[3]:
+        y1 = max(y1, bounds[3])
+        y2 = min([y2, *(box[1] for box in neighbours if match.box[3] <= box[1] < y2)])
+    window = (math.floor(x1), math.floor(y1), min(width, math.ceil(x2)), min(height, math.ceil(y2)))
+    return window if window[2] - window[0] >= 45 and window[3] - window[1] >= 40 else None
+
+
+def retry_crop(detector, prepared, page, label, match, reason, context):
+    captions, geometry, caption_boxes, bands, spans, prose, images = context
+    caption = dict(captions)[label]
+    window = retry_window(match, caption, geometry, caption_boxes, bands)
+    if not window:
+        return None, {"initial_reason": reason, "reason": "no_retry_window"}
+    attempt = {"initial_reason": reason, "window_pt": window}
+    try:
+        detections = detector.detect_region(prepared.source, page, window, prepared.poppler_bin)
+    except (OSError, ValueError) as error:
+        LOGGER.warning("Focused figure detection failed on PDF page %s: %s", page, error)
+        return None, {**attempt, "reason": "retry_failed"}
+    # A locally detected box that touches the artificial window may still be clipped.
+    detections = [
+        Detection(item.box, item.score, ("focused_model",))
+        for item in detections
+        if item.box[0] >= window[0] + 1.5 and item.box[1] >= window[1] + 1.5
+        and item.box[2] <= window[2] - 1.5 and item.box[3] <= window[3] - 1.5
+    ]
+    updated, issue = assign_crops(detections, captions, geometry, caption_boxes, bands)[label]
+    if updated:
+        region_boxes = [region.box for region in prepared.regions.get(page, ())]
+        issue = crop_problem(updated, region_boxes, spans, prose, images)
+        if not issue and match and reason not in ("crosses_extracted_text", "overlaps_body_prose"):
+            if not same_region(match.box, updated.box, True) or area(updated.box) < area(match.box) * .85:
+                issue = "retry_changed_subject"
+        if not issue:
+            return updated, {**attempt, "status": "applied"}
+    return None, {**attempt, "reason": issue}
 
 
 def caption_description(label, caption):
@@ -322,38 +424,43 @@ def add_automatic_crops(prepared, detector, progress):
         })
         caption_boxes = [caption_box(entry) for entry in layout["caption_candidates"]
                          if not entry["possible_inline_reference"]]
-        spans = [span.evidence()["bbox_pt"] for span in read_spans(prepared.pages[page - 1], prepared.fonts)]
+        text = list(read_spans(prepared.pages[page - 1], prepared.fonts))
+        spans = [span.evidence()["bbox_pt"] for span in text]
+        prose = protected_prose(text, report["layout"].get("typical_body_font"))
         bands = prepared.profile.reading_order.get(page, ())
         excluded = [*caption_boxes, *(region.box for region in prepared.regions.get(page, ()))]
         boundaries = boundary_candidates(detections, page_candidates, excluded, spans)
         assignments = assign_crops(boundaries, captions, geometry, caption_boxes, bands)
         proposals = [(label, entry, *assignments[label]) for label, entry in captions]
+        pending = []
         for label, caption, match, reason in proposals:
             result = {"page": page, "caption": label, "status": "needs_review"}
             if error:
                 reason = "model_unavailable"
             if match:
                 box = match.box
-                description = caption_description(label, caption)
-                result.update(bbox_pt=box, confidence=round(match.score, 3) if match.score else None,
-                              description=description)
-                if match.sources:
-                    result["boundary_sources"] = match.sources
-                if match.score < AUTO_CONFIDENCE and not match.confirmed_boundary:
-                    reason = "low_confidence"
-                elif any(other is not None and intersects(box, other.box)
-                         for other_label, _, other, _ in proposals if other_label != label):
+                regions = prepared.regions.get(page, ())
+                reason = crop_problem(match, [region.box for region in regions], spans, prose, images)
+                if not reason and any(other is not None and intersects(box, other.box)
+                                      for other_label, _, other, _ in proposals if other_label != label):
                     reason = "shared_detection"
-                elif any(intersects(box, region.box) for region in prepared.regions.get(page, ())):
-                    reason = "overlaps_existing_crop"
-                elif crosses_text(box, spans):
-                    reason = "crosses_extracted_text"
-                else:
-                    prepared.regions.setdefault(page, []).append(Region(box, label, description))
-                    result["status"] = "applied"
+                record_crop(result, match, caption_description(label, caption))
             if reason:
                 result["reason"] = reason
+                pending.append((caption, match, result))
+            else:
+                apply_crop(prepared, result)
             outcomes.append(result)
+        if error is None:
+            context = captions, geometry, caption_boxes, bands, spans, prose, images
+            for caption, match, result in pending:
+                label = result["caption"]
+                refined, attempt = retry_crop(detector, prepared, page, label, match, result["reason"], context)
+                result["retry"] = attempt
+                if refined:
+                    record_crop(result, refined, caption_description(label, caption))
+                    result.pop("reason")
+                    apply_crop(prepared, result)
         if "scan_or_graphic_page" not in signals:
             margins = {tuple(entry["bbox_pt"]) for entry in layout.get("margin_candidates", [])}
             body = [box for box in spans if tuple(box) not in margins]
@@ -368,3 +475,17 @@ def add_automatic_crops(prepared, detector, progress):
         report["automatic_crops"]["discovery"]["native_errors"] = native_errors
     if error:
         report["automatic_crops"]["error"] = error
+
+
+def record_crop(result, match, description):
+    result.update(bbox_pt=match.box, confidence=round(match.score, 3) if match.score else None,
+                  description=description)
+    if match.sources:
+        result["boundary_sources"] = match.sources
+
+
+def apply_crop(prepared, result):
+    prepared.regions.setdefault(result["page"], []).append(
+        Region(result["bbox_pt"], result["caption"], result["description"])
+    )
+    result["status"] = "applied"
