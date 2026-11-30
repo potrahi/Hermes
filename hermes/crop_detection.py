@@ -32,7 +32,7 @@ class Detection:
 
     @property
     def confirmed_boundary(self):
-        return ("layout_table" in self.sources and "focused_model" in self.sources) or (
+        return "panel_group" in self.sources or ("layout_table" in self.sources and "focused_model" in self.sources) or (
             "pdf_image" in self.sources and ("pdf_drawing" in self.sources or self.score >= 0.60)
         )
 
@@ -163,6 +163,11 @@ def rank_crops(detections, caption, geometry, caption_boxes, bands):
                 or (caption_column is not None and crop_column is not None and caption_column != crop_column)
                 or any(intersects(detection.box, box) for box in caption_boxes)):
             continue
+        if "panel_group" in detection.sources and (
+            (caption_column is not None and crop_column != caption_column)
+            or any(box != bounds and caption_distance(detection.box, box) <= gap + 12 for box in caption_boxes)
+        ):
+            continue
         corridor = (x1, min(y2, bounds[3]), x2, max(y1, bounds[1]))
         if any(box != bounds and intersects(corridor, box)
                and caption_distance(detection.box, box) < gap for box in caption_boxes):
@@ -170,6 +175,10 @@ def rank_crops(detections, caption, geometry, caption_boxes, bands):
         score = max(AUTO_CONFIDENCE, detection.score) if detection.confirmed_boundary else detection.score
         left_offset = min(8, abs(x1 - bounds[0]) * .05)
         candidates.append((gap + left_offset + 24 * (1 - score), detection))
+    groups = [detection.box for _, detection in candidates if "panel_group" in detection.sources]
+    if groups:
+        candidates = [entry for entry in candidates if "panel_group" in entry[1].sources
+                      or not any(panel_inside(entry[1].box, group) for group in groups)]
     return sorted(candidates, key=lambda entry: entry[0])
 
 
@@ -240,6 +249,54 @@ def assign_crops(detections, captions, geometry, caption_boxes, bands):
 def similar_boxes(a, b):
     overlap = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
     return overlap >= 0.8 * max((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+
+
+def panel_inside(panel, bounds):
+    height = max(0, min(panel[3], bounds[3]) - max(panel[1], bounds[1]))
+    return horizontal_overlap(panel, bounds) * height >= 0.90 * area(panel)
+
+
+def adjacent_panels(a, b):
+    for axis in (0, 1):
+        first, second = sorted((a, b), key=lambda box: box[axis])
+        gap = second[axis] - first[axis + 2]
+        shared_axis = 1 - axis
+        shared = min(a[shared_axis + 2], b[shared_axis + 2]) - max(a[shared_axis], b[shared_axis])
+        short_side = min(a[shared_axis + 2] - a[shared_axis], b[shared_axis + 2] - b[shared_axis])
+        if 0 <= gap <= 96 and shared >= 0.55 * short_side:
+            return True
+    return False
+
+
+def panel_groups(detections, images, drawings, discovered, geometry, excluded, spans, prose):
+    supports = [(box, "pdf_image") for box in images] + [(box, "pdf_drawing") for box in drawings]
+    refined = [item["bbox_pt"] for item in discovered if "raster_edges" in item["sources"]]
+    groups = []
+    for index, first in enumerate(detections):
+        for second in detections[index + 1:]:
+            if not adjacent_panels(first.box, second.box):
+                continue
+            combined = envelope(first.box, second.box)
+            evidence = [(bounds, source) for bounds, source in supports
+                        if area(envelope(combined, bounds)) <= 1.20 * area(combined)
+                        and panel_inside(first.box, bounds) and panel_inside(second.box, bounds)]
+            if evidence:
+                native, source = min(evidence, key=lambda item: area(envelope(combined, item[0])))
+                combined = envelope(combined, native)
+            else:
+                first_edge = next((box for box in refined if similar_boxes(first.box, box)), None)
+                second_edge = next((box for box in refined if similar_boxes(second.box, box)), None)
+                if not first_edge or not second_edge or not adjacent_panels(first_edge, second_edge):
+                    continue
+                combined, source = envelope(first_edge, second_edge), "raster_edges"
+            candidate = Detection(combined, max(first.score, second.score), ("panel_group", source, "layout_model"))
+            padded = padded_crop(candidate, geometry, excluded)
+            if (any(intersects(combined, box) for box in excluded)
+                    or crop_problem(padded, excluded, spans, prose, images)
+                    or any(similar_boxes(combined, group.box) for group in groups)):
+                continue
+            groups.append(candidate)
+    return groups
 
 
 def crosses_text(box, spans):
@@ -476,6 +533,8 @@ def add_automatic_crops(prepared, detector, progress):
         bands = prepared.profile.reading_order.get(page, ())
         excluded = [*caption_boxes, *(region.box for region in prepared.regions.get(page, ()))]
         boundaries = boundary_candidates(detections, page_candidates, excluded, spans)
+        if captions:
+            boundaries += panel_groups(detections, images, drawings, page_candidates, geometry, excluded, spans, prose)
         assignments = assign_crops(boundaries, captions, geometry, caption_boxes, bands)
         proposals = [(label, entry, *assignments[label]) for label, entry in captions]
         pending = []

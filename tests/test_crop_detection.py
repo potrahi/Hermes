@@ -7,7 +7,7 @@ from xml.etree.ElementTree import fromstring
 
 from hermes.crop_boundaries import extend_edge
 from hermes.crop_detection import (
-    CropDetector, Detection, add_automatic_crops, assign_crops, boundary_candidates, choose_crop,
+    CropDetector, Detection, add_automatic_crops, assign_crops, boundary_candidates, choose_crop, panel_groups,
 )
 from hermes.figure_discovery import drawing_groups, figure_candidates, page_frame, pdf_box
 from hermes.profiles import BookProfile
@@ -46,6 +46,33 @@ class CropDetectionTests(unittest.TestCase):
                                              [(60, 95, 110, 110)]), [model])
         drawings_only = [{**evidence[0], "sources": ["pdf_drawing", "layout_model"]}]
         self.assertEqual(boundary_candidates([model], drawings_only, [], []), [model])
+
+    def test_shared_drawing_groups_panels_without_crossing_caption_or_prose(self):
+        panels = [Detection((65, 45, 305, 112), .48), Detection((74, 145, 311, 222), .57)]
+        drawing = (66, 43, 312, 224)
+        caption_boxes = [CAPTION["bbox_pt"]]
+        groups = panel_groups(panels, [], [drawing], [], PAGE, caption_boxes, [], [])
+        [group] = groups
+        self.assertEqual(group.box, (65, 43, 312, 224))
+        match, reason = choose_crop([*panels, group], CAPTION, PAGE, caption_boxes)
+        self.assertIsNone(reason)
+        self.assertEqual(match.box, (63, 41, 314, 226))
+
+        between = (70, 120, 300, 136)
+        self.assertEqual(panel_groups(panels, [], [drawing], [], PAGE, [*caption_boxes, between], [], []), [])
+        self.assertEqual(panel_groups(panels, [], [drawing], [], PAGE, caption_boxes, [between], [between]), [])
+        self.assertEqual(panel_groups(panels, [], [], [], PAGE, caption_boxes, [], []), [])
+
+    def test_scan_panels_with_distinct_captions_are_not_combined(self):
+        panels = [Detection((60, 80, 170, 223), .84), Detection((192, 79, 315, 222), .82)]
+        edges = [{"bbox_pt": panel.box, "sources": ["layout_model", "raster_edges"]} for panel in panels]
+        left, right = (60, 230, 170, 244), (192, 230, 316, 244)
+        combined = panel_groups(panels, [], [], edges, PAGE, [left, right], [], [])
+        self.assertEqual(len(combined), 1)
+        matched = assign_crops([*panels, *combined], [
+            ("Figure 1-1", {**CAPTION, "bbox_pt": left}), ("Figure 1-2", {**CAPTION, "bbox_pt": right}),
+        ], PAGE, [left, right], ())
+        self.assertEqual([item[0].box for item in matched.values()], [(58, 78, 172, 225), (190, 77, 317, 224)])
 
     def test_raster_edge_stops_at_blank_gutter_and_ignores_separated_prose(self):
         projection = [True, True, False, False, False, True, True, False, True, True, True]

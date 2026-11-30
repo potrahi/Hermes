@@ -189,6 +189,8 @@ Before inserting a captioned figure, Hermes checks for clipping against embedded
 
 A full-page detection classified as a table can support a figure crop when the focused pass detects an image at the same bounds and a nearby printed figure caption matches. Hermes checks for a closer table caption, competing figure matches, and intervening body prose before applying this fallback.
 
+When separate detections represent panels of one figure, Hermes can combine them under the printed caption. The combined region needs supporting PDF geometry or refined raster edges. Nearby captions, column boundaries, and body prose can prevent the merge.
+
 When the configured model cannot load or process a page, Hermes finishes preparing the EPUB with saved corrections and source-page links for illustrations it cannot crop safely. The browser keeps the download available and shows the model warning and diagnostic log. Full CLI exports print the warning to standard error. Use `--review-output` to save the figure decisions and the model error with a CLI export.
 
 Open a conversion and select **Review crops → Suggest crop** to preview a proposed rectangle for a figure with a detected caption. Adjust the rectangle or description and click **Save and rebuild EPUB** to store a reviewed correction. The crop editor also lists automatically inserted uncaptioned images for manual corrections.
