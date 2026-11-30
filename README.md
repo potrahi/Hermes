@@ -43,7 +43,7 @@ python -m hermes preview "books/The Data Warehouse Toolkit, 3rd Edition.pdf" --p
 
 Both ends of the page range are inclusive. Open the HTML in a browser. Use `--format json` to get the same blocks and their PDF coordinates, including both source regions when a paragraph crosses a page break. The preview retains headings, lists, emphasis, inline superscripts, and recognized monospace code. It collapses unresolved diagrams, tables, and other technical material in the HTML and flags uncertain line-end hyphens in the JSON.
 
-Links to sections and captions require a matching PDF destination and a recoverable target within the preview range. Matched footnotes link back to their markers. The JSON keeps the source target and reports unresolved linked text fragments, including destinations outside the range. Code indentation is recovered from glyph spacing and can vary with the PDF's font and encoding.
+Links to sections and captions require a matching PDF destination and a recoverable target within the preview range. Footnotes are identified from small type near the bottom of the page, supported by matching superscript markers or PDF separator rules when PDFium is installed. Wrapped lines stay with their note, and matched markers and notes link to each other. Running page labels, including Roman numerals beside a section title, are removed from the reflowed text. The JSON keeps the source target and reports unresolved linked text fragments, including destinations outside the range. Code indentation is recovered from glyph spacing and can vary with the PDF's font and encoding.
 
 ### Preview tables and figures
 

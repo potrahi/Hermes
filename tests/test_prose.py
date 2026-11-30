@@ -35,6 +35,54 @@ class ProseRegressionTests(unittest.TestCase):
         self.assertTrue(is_running_label("xiv | Preface", (72, 610, 123, 621), 661, small_type=True))
         self.assertFalse(is_running_label("X I I I", (70, 320, 172, 334), 660, small_type=True))
         self.assertFalse(is_running_label("D", (70, 610, 90, 621), 661, small_type=True))
+        for label in ("Foreword", "Foreword-XV", "X I V — About This Guide", "A Quick Start | XVI"):
+            self.assertTrue(is_running_label(label, (70, 610, 160, 621), 661, small_type=True))
+            self.assertFalse(is_running_label(label, (70, 320, 160, 331), 661, small_type=True))
+        self.assertFalse(is_running_label("Foreword — CIVIL", (70, 610, 160, 621), 661, small_type=True))
+
+    def test_running_roman_sequence_is_removed_even_for_a_single_capital(self):
+        root = Element("pdf2xml")
+        for number, label in enumerate(("I", "II", "I I I"), 2):
+            page = SubElement(root, "page", number=str(number), width="500", height="660")
+            SubElement(page, "text", font="0", left="70", top="200", width="160", height="10").text = "Body text"
+            SubElement(page, "text", font="0", left="70", top="610", width="10", height="10").text = label
+        layout = profile_layout(root, {"0": ("Serif", 11)}, [])["pages"]
+        self.assertEqual([page["margin_candidates"][0]["signal"] for page in layout],
+                         ["page_number_sequence"] * 3)
+
+    def test_small_numbered_footnotes_keep_wrapped_lines_and_links(self):
+        page = fromstring("""<page number="2" width="500" height="660">
+          <text left="70" top="250" width="130" height="10" font="1">A quoted definition.</text>
+          <text left="200" top="250" width="3" height="6" font="2">1</text>
+          <text left="70" top="500" width="185" height="9" font="1">3. An unrelated small numbered item.</text>
+          <text left="70" top="517" width="185" height="9" font="1">4. A table row with a border.</text>
+          <text left="70" top="552" width="3" height="7" font="3">1</text>
+          <text left="80" top="551" width="190" height="8" font="4">A definition that wraps onto</text>
+          <text left="80" top="562" width="140" height="8" font="4">a continuation line.</text>
+          <text left="70" top="575" width="165" height="8" font="4">2) Another note under the rule.</text>
+          <text left="70" top="610" width="160" height="9" font="1">Foreword — XV</text>
+        </page>""")
+        fonts = {"1": ("Serif", 9), "2": ("Serif", 6), "3": ("Serif", 7), "4": ("Serif", 8)}
+        layout = {"heading_candidates": [], "caption_candidates": [], "margin_candidates": [],
+                  "body_horizontal_bounds_pt": [70, 430]}
+        rows = page_rows(page, fonts, layout, 11)[(0, 0)]
+        blocks = []
+        lines = classify_rows(rows, 2, 660, layout, None, 11, 0, None,
+                              get_rules=lambda: [(70, 506, 300, 507), (70, 513, 300, 514),
+                                                 (70, 525, 300, 526), (70, 545, 160, 546)])
+        assemble_blocks(blocks, lines, layout, 11, set())
+        self.assertEqual(resolve_links(blocks)["footnotes"], 1)
+        first, second = [block for block in blocks if block["kind"] == "footnote"]
+        self.assertEqual([first["marker"], second["marker"]], ["1", "2"])
+        self.assertEqual("".join(run.text for run in first["runs"]),
+                         "1 A definition that wraps onto a continuation line.")
+        rendered = render_blocks(blocks, image_sources={})
+        self.assertIn('epub:type="noteref"', rendered)
+        self.assertIn('epub:type="footnote"', rendered)
+        self.assertIn('role="doc-backlink"', rendered)
+        self.assertIn("An unrelated small numbered item.", rendered)
+        self.assertIn("A table row with a border.", rendered)
+        self.assertNotIn("Foreword", rendered)
 
     def test_list_items_consume_all_leading_bullets_but_keep_inline_symbols(self):
         page = fromstring("""<page number="2" width="500" height="660">

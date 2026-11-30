@@ -6,7 +6,6 @@ from urllib.parse import urlsplit
 from .layout import PDF_DESTINATION, normalized_heading
 
 
-FOOTNOTE_MARKER = re.compile(r"^([ivxlcdm]{1,5}|\d{1,3})\.\s+", re.I)
 CHAPTER_LABEL = re.compile(r"^(?:chapter )?(\d+)(?=\s|$)")
 PAGE_REFERENCE = re.compile(
     r"""(?ix)(?:page\s+\d+|chapter\s+\d+|(?:figure|example|table)\s+\w+[.\-–]\d+"""

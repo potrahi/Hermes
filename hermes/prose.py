@@ -122,14 +122,16 @@ def fragment_rows(fragments, body_size):
         if span.font and span.font[1] <= body_size * 0.66 and re.fullmatch(r"[ivxlcdm]{1,5}|\d{1,3}", span.text):
             near = [
                 item for item in fragments
-                if item.span.font and abs(item.span.font[1] - body_size) <= 1
+                if item.span.font and body_size * .8 <= item.span.font[1] <= body_size + 1
+                and span.font[1] <= item.span.font[1] * .7
                 and abs(item.span.top - span.top) <= body_size * 0.5
                 and abs(item.span.left + item.span.width - span.left) <= body_size * 0.3
                 and item.span.left < span.left
             ]
             if near:
                 base = min(near, key=lambda item: abs(item.span.top - span.top))
-                attached.setdefault(id(base), []).append(Fragment(span, (Run(span.text, ("sup",)),)))
+                runs = tuple(replace(run, styles=(*run.styles, "sup")) for run in fragment.runs)
+                attached.setdefault(id(base), []).append(Fragment(span, runs))
                 continue
         base_fragments.append(fragment)
 

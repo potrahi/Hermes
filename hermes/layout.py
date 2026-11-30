@@ -9,6 +9,8 @@ CHAPTER_PREFIX = re.compile(r"^(?:chapter\s+\d+\b|\d+(?=\s+[^\W\d_]))\s*[.:-]?\s
 CAPTION_PREFIX = re.compile(r"^(figure|table|example)\s+((?:\d+|[ivxlcdm]+|[a-z])[.\-–]\d+)(?:\s*[.:]|$)", re.I)
 PDF_DESTINATION = re.compile(r"(?:[^/\\:?#]+\.html)?#([1-9]\d*)", re.I)
 PAGE_NUMBER = re.compile(r"^(\d+)(?:\s*\|.*)?$|\|\s*(\d+)$")
+ROMAN_NUMBER = re.compile(r"M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
+ROMAN_DIGITS = dict(zip("IVXLCDM", (1, 5, 10, 50, 100, 500, 1000)))
 MIN_REPEATED_PAGES = 3
 EDGE_FRACTION = 0.14
 BODY_SHIFT_FRACTION = 0.075
@@ -56,6 +58,14 @@ def source_span(element, fonts, content):
     )
 
 
+def roman_number(text):
+    letters = "".join(unicodedata.normalize("NFKC", text).upper().split())
+    if not letters or not ROMAN_NUMBER.fullmatch(letters):
+        return None
+    digits = [ROMAN_DIGITS[letter] for letter in letters]
+    return sum(-value if value < following else value for value, following in zip(digits, digits[1:] + [0]))
+
+
 def edge_signature(span, page, width, height):
     if height <= 0 or width <= 0:
         return None
@@ -67,6 +77,8 @@ def edge_signature(span, page, width, height):
     match = PAGE_NUMBER.search(span.text)
     if match:
         printed_page = int(match[1] or match[2])
+        signal = "page_number_sequence", printed_page - page
+    elif (printed_page := roman_number(span.text)) is not None:
         signal = "page_number_sequence", printed_page - page
     elif any(character.isalpha() for character in span.text):
         signal = "repeated_margin_text", span.text.casefold()

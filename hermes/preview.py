@@ -2,6 +2,7 @@ import base64
 import re
 from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
+from functools import cache
 from html import escape
 from itertools import groupby
 from pathlib import Path
@@ -11,10 +12,11 @@ from .callouts import find_callouts
 from .columns import ColumnFlow, detect_page_columns
 from .equations import equation_report, render_mathml
 from .figure_discovery import same_region
+from .footnotes import identify_footnote_rows, separator_rules
 from .front_matter import endorsement_lines, identify_front_matter
 from .inspection import inspect_document, render_pdf_page
-from .layout import CAPTION_PREFIX, normalized_heading
-from .links import FOOTNOTE_MARKER, resolve_links
+from .layout import CAPTION_PREFIX, normalized_heading, roman_number
+from .links import resolve_links
 from .ocr import SOURCE_IMAGE_STATES, recover_page
 from .profiles import BookProfile, apply_headings, load_profile, review_report
 from .prose import (
@@ -38,12 +40,17 @@ REFLOW_CSS = """
 .endorsement > p { margin: 0 }
 .endorsement > p + p { margin-top: .6em }
 .endorsement-credit { text-align: end; margin: .25em 0 1.5em }
+[role="doc-footnote"] { font-size: .9em; margin: .45em 0 }
+:not([role="doc-footnote"]) + [role="doc-footnote"] {
+  border-block-start: 1px solid GrayText; margin-block-start: 1.1em; padding-block-start: .45em;
+}
 """
 PAGE_LABEL = r"(?:\d{1,4}|[ivxlcdm](?:\s*[ivxlcdm]){0,7})"
+FOOTER_TITLE = re.compile(r"[^\W\d_][\w ’'&,:.-]{0,80}")
 RUNNING_LABEL = (r"(?:[a-z ]*(?:contents|index|introduction|glossary|references)"
-                 r"|preface(?: for the [a-z]+ edition)?|chapter\s+\d+[. :\w-]*)")
+                 r"|(?:preface|foreword)(?: for the [a-z]+ edition)?|chapter\s+\d+[. :\w-]*)")
 RUNNING_TITLES = {"contents", "tableofcontents", "index", "glossary", "references",
-                  "preface", "introduction", "bibliography"}
+                  "preface", "foreword", "introduction", "bibliography"}
 
 
 @dataclass
@@ -157,6 +164,7 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
             })
         groups = {}
         group_sizes = {}
+        get_rules = cache(lambda: separator_rules(source.source, number, source.report["pages"][number - 1], size))
         for group, group_rows in rows.items():
             group_size = size
             reference_lane = reference_kind in ("index", "glossary") and flow and not flow.conflicts and group[0] % 2 == 1
@@ -165,7 +173,7 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
                 if fonts:
                     group_size = min(size, fonts.most_common(1)[0][0])
             lines = list(classify_rows(group_rows, number, float(page.attrib["height"]), layout, typical, group_size,
-                                       chapter_depth, chapter if number == start else None))
+                                       chapter_depth, chapter if number == start else None, get_rules=get_rules))
             if reference_lane and reference_kind == "index":
                 left = min((line.bbox[0] for line in lines), default=0)
                 lines = [replace(line, kind="index_entry",
@@ -255,14 +263,15 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None, pro
     }
 
 
-def classify_rows(rows, number, height, layout, typical, size, chapter_depth, chapter):
+def classify_rows(rows, number, height, layout, typical, size, chapter_depth, chapter, *, get_rules=lambda: ()):
     matched = {tuple(item["bbox_pt"]): item for item in layout["heading_candidates"]}
     captions = {
         tuple(item["bbox_pt"]): item for item in layout["caption_candidates"]
         if not item["possible_inline_reference"]
     }
+    note_rows = dict(identify_footnote_rows(rows, height, size, get_rules))
     caption_line = None
-    for row in rows:
+    for index, row in enumerate(rows):
         previous_caption, caption_line = caption_line, None
         spans = [fragment.span for fragment in row]
         boxes = [tuple(span.evidence()["bbox_pt"]) for span in spans]
@@ -279,22 +288,24 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
         # title. Its size and distance from the title distinguish it from prose.
         if chapter and len(spans) == 1 and is_chapter_ornament(spans[0], chapter, size):
             continue
-        heading = next((matched[box] for box in boxes if box in matched), None)
-        if heading and len(spans) == 1:
-            level = 1 if heading == chapter else min(6, max(2, heading["bookmark_depth"] - chapter_depth + 1))
-            runs = (Run(chapter["bookmark_title"]),) if level == 1 else row_runs(row, size)
-            yield Line(number, bbox, flow_top, runs, "heading", level=level)
-            continue
-
         runs = row_runs(row, size)
         text = "".join(run.text for run in runs)
         if not text:
             continue
-        if is_running_label(text, bbox, height, small_type=all(span.font and span.font[1] < size for span in spans)):
+        heading = next((matched[box] for box in boxes if box in matched), None)
+        small_type = all(span.font and span.font[1] < size for span in spans)
+        if (not heading or bbox[1] >= height * .85) and is_running_label(
+            text, bbox, height, small_type=small_type, last_row=index == len(rows) - 1,
+        ):
             continue
+        if heading and len(spans) == 1:
+            level = 1 if heading == chapter else min(6, max(2, heading["bookmark_depth"] - chapter_depth + 1))
+            runs = (Run(chapter["bookmark_title"]),) if level == 1 else runs
+            yield Line(number, bbox, flow_top, runs, "heading", level=level)
+            continue
+
         caption = captions.get(boxes[0])
         marker = LIST_MARKER.match(text)
-        footnote = FOOTNOTE_MARKER.match(text)
         code = read_code_row(row)
         if caption:
             prefix = CAPTION_PREFIX.fullmatch(spans[0].text)
@@ -303,7 +314,10 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
                                 caption_body_left=spans[start].left,
                                 figure_label_left=spans[0].left if caption.get("type") == "figure" else None)
             yield caption_line
-        elif (not (code or footnote or REFERENCE_MARKER.match(text))
+        elif index in note_rows:
+            kind, note_marker = note_rows[index]
+            yield Line(number, bbox, flow_top, runs, kind, marker=note_marker)
+        elif (not (code or REFERENCE_MARKER.match(text))
               and follows_caption(previous_caption, spans, layout.get("body_horizontal_bounds_pt"), marker=marker)):
             caption_line = Line(number, bbox, flow_top, runs, "paragraph", font=previous_caption.font,
                                 marker=marker[1] if marker else None, flow_left=flow_left,
@@ -312,10 +326,6 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
             yield caption_line
         elif code:
             yield Line(number, bbox, flow_top, (Run(code[0]),), "code", code_pitch=code[1])
-        elif footnote and flow_top >= height * 0.55 and all(
-            span.font and span.font[1] <= size - 2 for span in spans
-        ):
-            yield Line(number, bbox, flow_top, runs, "footnote", marker=footnote[1])
         elif is_technical_row(spans, size):
             yield Line(number, bbox, flow_top, row_runs(row, size, raw=True), "review")
         elif marker:
@@ -363,12 +373,18 @@ def follows_caption(previous, spans, body_bounds=None, *, marker=None):
             and all(span.font and abs(span.font[1] - size) <= 1.25 for span in spans))
 
 
-def is_running_label(text, box, height, *, small_type=False):
+def is_running_label(text, box, height, *, small_type=False, last_row=True):
     margin = .095 if small_type else .075
     if box[3] > height * margin and box[1] < height * (1 - margin):
         return False
     text = re.sub(r"\s+", " ", text).strip()
-    if re.fullmatch(PAGE_LABEL, text, re.I):
+    if last_row and box[1] >= height * (1 - margin):
+        for separator in re.finditer(r"[|–—-]", text):
+            sides = text[:separator.start()].strip(), text[separator.end():].strip()
+            for number, title in (sides, sides[::-1]):
+                if roman_number(number) is not None and FOOTER_TITLE.fullmatch(title):
+                    return True
+    if re.fullmatch(r"\d{1,4}", text) or roman_number(text) is not None:
         # A standalone capital can be an index letter rather than a folio.
         return not (len(text) == 1 and text.isupper())
     if small_type and "".join(text.casefold().split()) in RUNNING_TITLES:
@@ -501,7 +517,7 @@ def same_block(block, previous, line, spacing, size, body_bounds):
     if kind == "code":
         return line.kind == "code" and 0 < gap <= max(previous.bbox[3] - previous.bbox[1], size) * 2.25
     if kind == "footnote":
-        return line.kind == "review" and gap <= spacing * 1.1 and abs(line.bbox[0] - previous.bbox[0]) <= size
+        return line.kind == "footnote_continuation"
     if kind == "review":
         return line.kind == "review" and gap <= size * 2.3
     if kind in ("endorsement", "endorsement_credit"):
