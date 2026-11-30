@@ -159,3 +159,23 @@ The edge repair follows nearby PDF drawing paths for small extensions and requir
 On Toolkit pages 204, 208, and 334, the new crop includes the slanted frame visible on the source page. The exported PNGs were visually inspected. Three independent controls outside the reference set, DDIA page 57, Fundamentals page 48, and Inmon page 128, kept their prior crop decisions and bounds. Both extracts passed EPUBCheck without errors or warnings. This rule uses vector paths and applies to PDFs where that evidence is available.
 
 The reference regression suite improved from 19 to 21 complete passes out of 24, both with and without saved profiles, with zero extras. The three remaining misses are Toolkit Figure 7-1 and Inmon Figures 1.1 and 2.26. Pages examined while designing the repairs remain diagnostic cases in this comparison.
+
+### Complete-book recheck after crop recovery
+
+Ran all four complete PDFs without saved profiles using the local PP-DocLayout-S model. `benchmarks.epub_figures` verified the packaged image, the attached caption label, the annotated reading order, and the original-page links. This comparison covers the same 23 real-book reference figures as the 15g baseline.
+
+| Book | Reference passes, baseline → recheck | Figure images, baseline → recheck | Reference figures left on source pages |
+| --- | ---: | ---: | ---: |
+| Designing Data-Intensive Applications | 6 / 6 → 6 / 6 | 104 → 104 | 0 |
+| The Data Warehouse Toolkit | 1 / 4 → 3 / 4 | 56 → 83 | 1 |
+| Fundamentals of Data Engineering | 7 / 7 → 7 / 7 | 120 → 120 | 0 |
+| Building the Data Warehouse | 2 / 6 → 4 / 6 | 113 → 128 | 2 |
+| **Total** | **16 / 23 → 20 / 23** | **393 → 435** | **3** |
+
+No extra crops appeared on the annotated pages, and none of the previously applied crops disappeared. All 42 additional crops had their printed figure label in the EPUB and a packaged image. Visual checks sampled newly recovered panels and labels. Toolkit Figures 4-11 and 15-8 still clipped slanted headers during the first full recheck. The audit repair uses a closely matching PDF drawing group to complete those outlines, and the final full Toolkit export includes both fixes. EPUBCheck 5.3.0 passed all four final EPUBs without errors or warnings.
+
+The three unresolved figures are Toolkit Figure 7-1 and Inmon Figures 1.1 and 2.26. All three retain original-page access. The two low-confidence boxes already covered 98.7% and 96.0% of their references, so local drawing corroboration remains the next experiment before comparing a larger model. In the full Inmon EPUB, the last line of the Figure 2.28 caption is preserved in a separate technical block. Caption-label verification counts the placement as a pass. Merging wrapped captions into one readable caption remains a follow-up.
+
+The same full Toolkit PDF took 220.33 seconds at baseline commit `4c262ff` and 222.62 seconds at `47d1c61`, measured sequentially with the same local model, Poppler binaries, and Python environment. Those single runs differ by about 1%. The final Toolkit re-export took 232.78 seconds while the Inmon export was also running. That measurement includes competing processing and provides no isolated estimate of the audit repair's cost. The observed full-export times for DDIA, Fundamentals, and Inmon were 137.86, 106.21, and 217.46 seconds. No comparable original CLI timing was recorded for those three.
+
+To repeat the package audit, save each EPUB and its CLI `--review-output` JSON under the matching benchmark book ID and run `.venv/Scripts/python.exe -m benchmarks.epub_figures output/full-recheck`. Apple Books rendering at normal and enlarged text sizes remains pending on a physical device.
