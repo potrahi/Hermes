@@ -327,6 +327,10 @@ def frame_paths(box, paths):
             and min(path[3], box[3]) - max(path[1], box[1]) >= 0.72 * (path[3] - path[1])]
 
 
+def short_label(span):
+    return len(span.text) <= 36 and len(span.text.split()) <= 6
+
+
 def repair_edges(match, geometry, paths, text, excluded, prose):
     box = match.box
     local = frame_paths(box, paths)
@@ -335,8 +339,7 @@ def repair_edges(match, geometry, paths, text, excluded, prose):
     spans = [(span, span.evidence()["bbox_pt"]) for span in text]
     crossed = [(span, bounds) for span, bounds in spans if crosses_text(box, [bounds])]
     for span, bounds in crossed:
-        if (len(span.text) > 36 or len(span.text.split()) > 6
-                or not any(near(bounds, path, 3) for path in local)):
+        if not short_label(span) or not any(near(bounds, path, 3) for path in local):
             return match
     bounds = box
     sources = list(match.sources)
@@ -359,6 +362,27 @@ def repair_edges(match, geometry, paths, text, excluded, prose):
     if bounds != label_bounds:
         sources.append("pdf_frame")
     return Detection(bounds, match.score, tuple(sources), match.label)
+
+
+def complete_label_frame(match, geometry, drawings, text, excluded, prose):
+    if "internal_label" not in match.sources:
+        return match
+    box = match.box
+    spans = [(span, span.evidence()["bbox_pt"]) for span in text]
+    for drawing in sorted(drawings, key=lambda item: area(envelope(box, item))):
+        if not similar_boxes(box, drawing) or not any(abs(a - b) >= 5 for a, b in zip(box, envelope(box, drawing))):
+            continue
+        bounds = envelope(box, expand_box(drawing, geometry, 1.5))
+        if (max(abs(a - b) for a, b in zip(box, bounds)) > 24
+                or any(intersects(bounds, other) for other in [*excluded, *prose])
+                or crosses_text(bounds, [other for _, other in spans])):
+            continue
+        if any(intersects(bounds, other) and not intersects(box, other)
+               and (not short_label(span) or not panel_inside(other, drawing)) for span, other in spans):
+            continue
+        sources = tuple(dict.fromkeys((*match.sources, "pdf_frame")))
+        return Detection(bounds, match.score, sources, match.label)
+    return match
 
 
 def crop_problem(match, region_boxes, spans, prose, images):
@@ -588,6 +612,7 @@ def add_automatic_crops(prepared, detector, progress):
         def repair(match, competitors=()):
             obstacles = [*caption_boxes, *competitors, *(region.box for region in prepared.regions.get(page, ()))]
             refined = repair_edges(match, geometry, paths, text, obstacles, prose)
+            refined = complete_label_frame(refined, geometry, drawings, text, obstacles, prose)
             column = column_at(match.box, bands)
             return match if column is not None and column_at(refined.box, bands) != column else refined
 

@@ -8,7 +8,7 @@ from xml.etree.ElementTree import fromstring
 from hermes.crop_boundaries import extend_edge
 from hermes.crop_detection import (
     CropDetector, Detection, add_automatic_crops, assign_crops, boundary_candidates, choose_crop, panel_groups,
-    repair_edges,
+    complete_label_frame, repair_edges,
 )
 from hermes.figure_discovery import drawing_groups, figure_candidates, page_frame, pdf_box
 from hermes.profiles import BookProfile
@@ -101,6 +101,17 @@ class CropDetectionTests(unittest.TestCase):
         heading = SimpleNamespace(text="Next chart", evidence=lambda: {"bbox_pt": (317, 145, 365, 153)})
         self.assertEqual(repair_edges(match, PAGE, [frame], [heading], [], []), match)
         self.assertEqual(repair_edges(match, PAGE, [(310, 90, 326, 150)], [], [], []), match)
+
+    def test_recovered_label_uses_a_matching_frame_for_remaining_header_fragments(self):
+        match = Detection((60, 91, 315, 220), .61, ("internal_label", "pdf_frame"))
+        drawing = (62, 69, 320, 219)
+        fragment = SimpleNamespace(text=")", evidence=lambda: {"bbox_pt": (302, 72, 305, 80)})
+        self.assertEqual(complete_label_frame(match, PAGE, [drawing], [fragment], [], []).box,
+                         (60, 67.5, 321.5, 220.5))
+        heading = SimpleNamespace(text="Next chart", evidence=lambda: {"bbox_pt": (45, 72, 72, 80)})
+        self.assertEqual(complete_label_frame(match, PAGE, [drawing], [heading], [], []), match)
+        self.assertEqual(complete_label_frame(match, PAGE, [drawing], [fragment], [(60, 65, 130, 80)], []),
+                         match)
 
     def test_raster_edge_stops_at_blank_gutter_and_ignores_separated_prose(self):
         projection = [True, True, False, False, False, True, True, False, True, True, True]
