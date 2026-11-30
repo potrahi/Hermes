@@ -8,6 +8,7 @@ from xml.etree.ElementTree import fromstring
 from hermes.crop_boundaries import extend_edge
 from hermes.crop_detection import (
     CropDetector, Detection, add_automatic_crops, assign_crops, boundary_candidates, choose_crop, panel_groups,
+    repair_edges,
 )
 from hermes.figure_discovery import drawing_groups, figure_candidates, page_frame, pdf_box
 from hermes.profiles import BookProfile
@@ -74,6 +75,33 @@ class CropDetectionTests(unittest.TestCase):
         ], PAGE, [left, right], ())
         self.assertEqual([item[0].box for item in matched.values()], [(58, 78, 172, 225), (190, 77, 317, 224)])
 
+    def test_edge_repair_requires_a_short_label_attached_to_a_local_drawing(self):
+        match = Detection((60, 70, 315, 220), .61)
+        bounds = (100, 215, 150, 225)
+        label = SimpleNamespace(text="transaction", evidence=lambda: {"bbox_pt": bounds})
+        path = (80, 130, 250, 216)
+        repaired = repair_edges(match, PAGE, [path], [label], [CAPTION["bbox_pt"]], [])
+        self.assertEqual(repaired.box, (60, 70, 315, 226.5))
+        self.assertEqual(repaired.sources, ("internal_label",))
+        self.assertTrue(repaired.confirmed_boundary)
+        self.assertEqual(repair_edges(match, PAGE, [], [label], [], []), match)
+        self.assertEqual(repair_edges(match, PAGE, [path], [label], [], [bounds]), match)
+        self.assertEqual(repair_edges(match, PAGE, [path], [label], [(80, 226, 290, 239)], []), match)
+        wide_label = SimpleNamespace(text="Wide label", evidence=lambda: {"bbox_pt": (30, 150, 100, 163)})
+        self.assertEqual(repair_edges(match, PAGE, [path], [wide_label], [], []), match)
+        label.text = "The following section describes a different transaction."
+        self.assertEqual(repair_edges(match, PAGE, [path], [label], [], []), match)
+
+    def test_frame_repair_can_preserve_a_border_without_collecting_new_text(self):
+        match = Detection((60, 70, 315, 220), .82)
+        frame = (280, 90, 326, 150)
+        repaired = repair_edges(match, PAGE, [frame], [], [], [])
+        self.assertEqual(repaired.box, (60, 70, 327.5, 220))
+        self.assertEqual(repaired.sources, ("pdf_frame",))
+        heading = SimpleNamespace(text="Next chart", evidence=lambda: {"bbox_pt": (317, 145, 365, 153)})
+        self.assertEqual(repair_edges(match, PAGE, [frame], [heading], [], []), match)
+        self.assertEqual(repair_edges(match, PAGE, [(310, 90, 326, 150)], [], [], []), match)
+
     def test_raster_edge_stops_at_blank_gutter_and_ignores_separated_prose(self):
         projection = [True, True, False, False, False, True, True, False, True, True, True]
         self.assertEqual(extend_edge(projection, 9, -1, 9, 3), 5)
@@ -93,7 +121,7 @@ class CropDetectionTests(unittest.TestCase):
         self.assertEqual(choose_crop([central, different], CAPTION, PAGE, boxes),
                          (None, "ambiguous_detection"))
 
-    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False)}, []))
+    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False, ())}, []))
     def test_auto_crop_preserves_existing_regions_and_reports_unsafe_boxes(self, geometry):
         original = Region((50, 50, 90, 76), "Figure 1-2", "Reviewed.")
         page = fromstring('<page number="2"><text left="240" top="90" width="130"'
@@ -122,7 +150,7 @@ class CropDetectionTests(unittest.TestCase):
         self.assertEqual((item["status"], item["description"]), ("applied", "A star schema."))
         self.assertEqual(source.regions[2][0], original)
 
-    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False)}, []))
+    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False, ())}, []))
     def test_focused_detection_recovers_a_weak_match(self, geometry):
         detector = Mock()
         detector.detect.return_value = [Detection((62, 82, 308, 222), .65)]
@@ -140,7 +168,7 @@ class CropDetectionTests(unittest.TestCase):
         self.assertEqual(item["boundary_sources"], ("focused_model",))
         self.assertEqual(source.regions[2][0].box, (59, 78, 312, 228))
 
-    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False)}, []))
+    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False, ())}, []))
     def test_table_candidate_requires_a_figure_caption_and_visual_agreement(self, geometry):
         table = Detection((62, 82, 308, 222), .64, label="table")
         image = Detection((61, 80, 310, 224), .54)
@@ -171,7 +199,7 @@ class CropDetectionTests(unittest.TestCase):
                     self.assertEqual(item["status"], "applied")
                     self.assertEqual(source.regions[2][0].box, (60, 80, 310, 224))
 
-    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False)}, []))
+    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False, ())}, []))
     def test_missing_model_files_leave_caption_available_for_source_fallback(self, geometry):
         source = SimpleNamespace(
             source=Path("book.pdf"), poppler_bin=None, regions={}, profile=BookProfile(), fonts={},
@@ -190,7 +218,7 @@ class CropDetectionTests(unittest.TestCase):
     @patch("hermes.crop_detection.document_geometry")
     def test_discovery_runs_on_unlabelled_art_and_skips_text_only_pages(self, geometry):
         box = (60, 65, 250, 175)
-        geometry.return_value = ({2: ([box], [], False), 3: ([], [], False)}, [])
+        geometry.return_value = ({2: ([box], [], False, ()), 3: ([], [], False, ())}, [])
         detector = Mock()
         detector.detect.return_value = [Detection((62, 67, 249, 173), .87)]
         page = fromstring('<page number="2"><text left="60" top="190" width="150"'

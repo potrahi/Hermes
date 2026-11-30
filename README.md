@@ -191,6 +191,8 @@ A full-page detection classified as a table can support a figure crop when the f
 
 When separate detections represent panels of one figure, Hermes can combine them under the printed caption. The combined region needs supporting PDF geometry or refined raster edges. Nearby captions, column boundaries, and body prose can prevent the merge.
 
+Hermes can extend a crop slightly to include a cut internal label or vector frame when nearby PDF drawing paths support the extension. Expansions that reach neighboring prose, captions, or another crop are rejected. The review report records the edge evidence used.
+
 When the configured model cannot load or process a page, Hermes finishes preparing the EPUB with saved corrections and source-page links for illustrations it cannot crop safely. The browser keeps the download available and shows the model warning and diagnostic log. Full CLI exports print the warning to standard error. Use `--review-output` to save the figure decisions and the model error with a CLI export.
 
 Open a conversion and select **Review crops → Suggest crop** to preview a proposed rectangle for a figure with a detected caption. Adjust the rectangle or description and click **Save and rebuild EPUB** to store a reviewed correction. The crop editor also lists automatically inserted uncaptioned images for manual corrections.

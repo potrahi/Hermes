@@ -113,7 +113,7 @@ def page_geometry(page, geometry, api):
             paths.append(box)
     drawings = [box for box, count in drawing_groups(paths)
                 if count >= 4 and plausible_figure(box, width, height)]
-    return images, drawings, raster_page
+    return images, drawings, raster_page, tuple(dict.fromkeys(paths))
 
 
 def document_geometry(source, pages):

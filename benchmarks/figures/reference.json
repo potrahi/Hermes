@@ -18,7 +18,7 @@
       {"page": 238, "split": "holdout", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
       {"page": 239, "split": "holdout", "figures": [{"caption": "Figure 7-1", "bbox_pt": [149.8, 119.0, 484.8, 273.2], "reading_anchor": {"relation": "before", "text": "General Ledger Data"}}]},
       {"page": 240, "split": "holdout", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
-      {"page": 241, "split": "holdout", "figures": [{"caption": "Figure 7-2", "bbox_pt": [149.8, 283.5, 517.1, 437.7], "reading_anchor": {"relation": "before", "text": "For the moment, we have purposely"}}]}
+      {"page": 241, "split": "holdout", "figures": [{"caption": "Figure 7-2", "bbox_pt": [149.8, 283.5, 517.1, 437.7], "reading_anchor": {"relation": "before", "text": "just representing actual ledger facts"}}]}
     ]},
     {"id": "fundamentals", "pdf": "Fundamentals of Data Engineering (Reis, JoeHousley, Matt) (Z-Library).pdf", "sha256": "7c7b266be2d7aadc2136945ba7519cbb922264f1ae5f80cc5709e47243dc1e05", "pages": [
       {"page": 58, "split": "development", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},

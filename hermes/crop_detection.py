@@ -8,7 +8,7 @@ from pathlib import Path
 from threading import Lock
 
 from .crop_boundaries import refine_scan_candidates
-from .figure_discovery import area, document_geometry, envelope, figure_candidates, same_region
+from .figure_discovery import area, document_geometry, envelope, figure_candidates, near, same_region
 from .inspection import render_pdf_page
 from .layout import CAPTION_PREFIX, normalized_heading, read_spans
 from .regions import Region, intersects, render_crop_png
@@ -32,7 +32,9 @@ class Detection:
 
     @property
     def confirmed_boundary(self):
-        return "panel_group" in self.sources or ("layout_table" in self.sources and "focused_model" in self.sources) or (
+        return bool({"panel_group", "internal_label"}.intersection(self.sources)) or (
+            "layout_table" in self.sources and "focused_model" in self.sources
+        ) or (
             "pdf_image" in self.sources and ("pdf_drawing" in self.sources or self.score >= 0.60)
         )
 
@@ -316,6 +318,49 @@ def protected_prose(spans, font):
     ]
 
 
+def frame_paths(box, paths):
+    limit = (box[0] - 22, box[1] - 22, box[2] + 22, box[3] + 22)
+    return [path for path in paths if area(path) > 0
+            and all(start <= end for start, end in zip(limit[:2], path[:2]))
+            and all(start <= end for start, end in zip(path[2:], limit[2:]))
+            and min(path[2], box[2]) - max(path[0], box[0]) >= 0.72 * (path[2] - path[0])
+            and min(path[3], box[3]) - max(path[1], box[1]) >= 0.72 * (path[3] - path[1])]
+
+
+def repair_edges(match, geometry, paths, text, excluded, prose):
+    box = match.box
+    local = frame_paths(box, paths)
+    if not local:
+        return match
+    spans = [(span, span.evidence()["bbox_pt"]) for span in text]
+    crossed = [(span, bounds) for span, bounds in spans if crosses_text(box, [bounds])]
+    for span, bounds in crossed:
+        if (len(span.text) > 36 or len(span.text.split()) > 6
+                or not any(near(bounds, path, 3) for path in local)):
+            return match
+    bounds = box
+    sources = list(match.sources)
+    if crossed:
+        for _, label in crossed:
+            bounds = envelope(bounds, expand_box(label, geometry, 1.5))
+        sources.append("internal_label")
+    label_bounds = bounds
+    for path in local:
+        if (max(path[2] - path[0], path[3] - path[1]) >= 18
+                and any(abs(a - b) >= 2 for a, b in zip(box, envelope(box, path)))):
+            bounds = envelope(bounds, expand_box(path, geometry, 1.5))
+    if (bounds == box or max(abs(a - b) for a, b in zip(box, bounds)) > 24
+            or not similar_boxes(bounds, box)):
+        return match
+    if (any(intersects(bounds, other) for other in [*excluded, *prose])
+            or any(intersects(bounds, other) and not intersects(box, other) for _, other in spans)
+            or crosses_text(bounds, [other for _, other in spans])):
+        return match
+    if bounds != label_bounds:
+        sources.append("pdf_frame")
+    return Detection(bounds, match.score, tuple(sources), match.label)
+
+
 def crop_problem(match, region_boxes, spans, prose, images):
     box = match.box
     if any(similar_boxes(box, other) for other in region_boxes):
@@ -382,7 +427,7 @@ def recover_table_figure(tables, focused, label, captions, geometry, caption_box
     return candidate
 
 
-def retry_crop(detector, prepared, page, label, match, reason, context, tables, table_captions):
+def retry_crop(detector, prepared, page, label, match, reason, context, tables, table_captions, repair):
     captions, geometry, caption_boxes, bands, spans, prose, images = context
     caption = dict(captions)[label]
     window = retry_window(match, caption, geometry, caption_boxes, bands)
@@ -405,6 +450,7 @@ def retry_crop(detector, prepared, page, label, match, reason, context, tables, 
     updated, issue = assign_crops(detections, captions, geometry, caption_boxes, bands)[label]
     region_boxes = [region.box for region in prepared.regions.get(page, ())]
     if updated:
+        updated = repair(updated)
         issue = crop_problem(updated, region_boxes, spans, prose, images)
         if not issue and match and reason not in ("crosses_extracted_text", "overlaps_body_prose"):
             if not same_region(match.box, updated.box, True) or area(updated.box) < area(match.box) * .85:
@@ -418,6 +464,7 @@ def retry_crop(detector, prepared, page, label, match, reason, context, tables, 
     recovered = recover_table_figure(tables, detections, label, captions, geometry, caption_boxes,
                                      table_captions, bands, prose)
     if recovered and (match is None or similar_boxes(match.box, recovered.box)):
+        recovered = repair(recovered)
         table_issue = crop_problem(recovered, region_boxes, spans, prose, images)
         if not table_issue:
             return recovered, {**attempt, "status": "applied"}
@@ -482,7 +529,7 @@ def add_automatic_crops(prepared, detector, progress):
         saved = {normalized_heading(region.caption) for region in prepared.regions.get(number, ())}
         captions = [(label, entry) for label, entry in figure_captions(layout) if normalized_heading(label) not in saved]
         geometry = report["pages"][number - 1]
-        images, drawings, raster_page = native.get(number, ([], [], False))
+        images, drawings, raster_page, paths = native.get(number, ([], [], False, ()))
         signals = []
         if captions:
             signals.append("figure_caption")
@@ -495,12 +542,12 @@ def add_automatic_crops(prepared, detector, progress):
         if not signals and number not in native:
             signals.append("native_geometry_unavailable")
         if signals:
-            targets.append((layout, captions, geometry, images, drawings, signals))
+            targets.append((layout, captions, geometry, images, drawings, paths, signals))
     outcomes = []
     discovered = []
     error = None
     model_pages = 0
-    for index, (layout, captions, geometry, images, drawings, signals) in enumerate(targets, 1):
+    for index, (layout, captions, geometry, images, drawings, paths, signals) in enumerate(targets, 1):
         page = layout["page"]
         progress(f"Finding figures ({index}/{len(targets)})", 8 + index * 6 // len(targets))
         detections = []
@@ -537,17 +584,26 @@ def add_automatic_crops(prepared, detector, progress):
             boundaries += panel_groups(detections, images, drawings, page_candidates, geometry, excluded, spans, prose)
         assignments = assign_crops(boundaries, captions, geometry, caption_boxes, bands)
         proposals = [(label, entry, *assignments[label]) for label, entry in captions]
+
+        def repair(match, competitors=()):
+            obstacles = [*caption_boxes, *competitors, *(region.box for region in prepared.regions.get(page, ()))]
+            refined = repair_edges(match, geometry, paths, text, obstacles, prose)
+            column = column_at(match.box, bands)
+            return match if column is not None and column_at(refined.box, bands) != column else refined
+
         pending = []
         for label, caption, match, reason in proposals:
             result = {"page": page, "caption": label, "status": "needs_review"}
             if error:
                 reason = "model_unavailable"
             if match:
+                competitors = [other.box for other_label, _, other, _ in proposals
+                               if other_label != label and other is not None]
+                match = repair(match, competitors)
                 box = match.box
                 regions = prepared.regions.get(page, ())
                 reason = crop_problem(match, [region.box for region in regions], spans, prose, images)
-                if not reason and any(other is not None and intersects(box, other.box)
-                                      for other_label, _, other, _ in proposals if other_label != label):
+                if not reason and any(intersects(box, other) for other in competitors):
                     reason = "shared_detection"
                 record_crop(result, match, caption_description(label, caption))
             if reason:
@@ -563,7 +619,7 @@ def add_automatic_crops(prepared, detector, progress):
             for caption, match, result in pending:
                 label = result["caption"]
                 refined, attempt = retry_crop(detector, prepared, page, label, match, result["reason"], context,
-                                              tables, table_captions)
+                                              tables, table_captions, repair)
                 result["retry"] = attempt
                 if refined:
                     record_crop(result, refined, caption_description(label, caption))
