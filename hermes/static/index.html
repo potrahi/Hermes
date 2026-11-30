@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
   <script src="/review.js" defer></script>
+  <script src="/layout-review.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -49,6 +50,7 @@
             <a id="download-analysis">PDF analysis</a>
             <a id="download-review">Review report</a>
             <button type="button" id="open-review" class="secondary">Review crops</button>
+            <button type="button" id="open-layout-review" class="secondary">Review layout</button>
           </div>
         </div>
       </section>
@@ -94,6 +96,38 @@
         <p id="review-draft-count" class="muted" role="status"></p>
         <button type="submit" class="primary" id="save-revision" disabled>Apply drafts and rebuild EPUB</button>
       </form>
+    </section>
+    <section class="card review-panel" id="layout-review" aria-labelledby="layout-review-heading" hidden>
+      <div class="review-heading">
+        <h2 id="layout-review-heading" tabindex="-1">Review layout</h2>
+        <button type="button" id="close-layout-review" class="secondary">Close review</button>
+      </div>
+      <p id="layout-review-message" class="muted" role="status"></p>
+      <div id="layout-review-controls" hidden>
+        <label for="layout-review-item">Issue needing a check</label>
+        <select id="layout-review-item"></select>
+        <div class="review-comparison" id="layout-comparison" hidden>
+          <figure>
+            <figcaption id="layout-source-caption">Source PDF</figcaption>
+            <div id="layout-page-choice" hidden>
+              <label for="layout-page">PDF page</label>
+              <select id="layout-page"></select>
+            </div>
+            <div class="crop-frame">
+              <img id="layout-source" alt="Original PDF page">
+              <div id="layout-region" aria-hidden="true" hidden></div>
+            </div>
+            <p id="layout-source-error" class="error" role="status" hidden></p>
+          </figure>
+          <figure>
+            <figcaption>Current EPUB excerpt</figcaption>
+            <img id="layout-rendered" alt="Image from the current EPUB" hidden>
+            <pre id="layout-text" class="converted-text"></pre>
+          </figure>
+        </div>
+        <p id="layout-review-error" class="error" role="alert" hidden></p>
+        <button type="button" id="accept-layout-review" class="primary" disabled>Mark reviewed</button>
+      </div>
     </section>
     <section class="history" aria-labelledby="history-heading">
       <h2 id="history-heading">Recent conversions</h2>

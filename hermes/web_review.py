@@ -6,6 +6,7 @@ from zipfile import ZipFile
 from .crop_detection import caption_box, caption_description, choose_crop, figure_captions
 from .inspection import poppler_directory, run_poppler
 from .layout import normalized_heading
+from .profiles import BLOCK_ID
 from .regions import intersects, parse_regions
 
 
@@ -35,6 +36,57 @@ def editable_profile(fingerprint, directory, path=None):
 
 def region_key(page, caption):
     return page, normalized_heading(caption)
+
+
+def layout_items(report, profile):
+    accepted = {(item["block_id"], item["flag"]) for item in profile.get("reviews", [])
+                if item["action"] == "accept"}
+    return [
+        item for item in report.get("review_report", {}).get("unresolved", [])
+        if item["flag"] != "caption_not_matched"
+        and (item["block_id"], item["flag"]) not in accepted
+    ]
+
+
+def accept_layout_item(report, profile, selection):
+    if not isinstance(selection, dict):
+        raise ValueError("Choose a layout issue to mark as reviewed.")
+    block_id, flag = selection.get("block_id"), selection.get("flag")
+    if not isinstance(block_id, str) or not BLOCK_ID.fullmatch(block_id) or not isinstance(flag, str):
+        raise ValueError("Choose a layout issue to mark as reviewed.")
+    if not any((item["block_id"], item["flag"]) == (block_id, flag) for item in layout_items(report, {})):
+        raise ValueError("This layout issue is unavailable for review.")
+    decisions = {(item["block_id"], item["flag"]): item for item in profile.get("reviews", [])}
+    decision = decisions.get((block_id, flag), {})
+    if decision.get("action") != "accept":
+        decisions[block_id, flag] = {
+            "block_id": block_id, "flag": flag, "action": "accept",
+            "reason": "Verified against the source PDF in the browser.",
+        }
+    return {**profile, "reviews": list(decisions.values())}
+
+
+def converted_block(epub_path, block_id):
+    anchor = f'id="{block_id}"'.encode()
+    with ZipFile(epub_path) as epub:
+        names = epub.namelist()
+        for path in names:
+            if not re.fullmatch(r"EPUB/section-\d+\.xhtml", path):
+                continue
+            content = epub.read(path)
+            if anchor not in content:
+                continue
+            block = next((node for node in ElementTree.fromstring(content).iter()
+                          if node.get("id") == block_id), None)
+            if block is None:
+                continue
+            if block.get("class") == "technical-review":
+                block = block.find("{*}pre")
+            return {
+                "text": "".join(block.itertext()).strip("\n") if block is not None else "",
+                "has_image": f"EPUB/images/{block_id}.png" in names,
+            }
+    return {"text": "", "has_image": False}
 
 
 def review_items(analysis, profile, epub_path):

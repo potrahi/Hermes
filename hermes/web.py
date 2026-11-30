@@ -13,7 +13,7 @@ from .crop_detection import CropDetector
 from .inspection import poppler_directory, poppler_executable
 from .jobs import ARTIFACTS, Jobs, attempt_directory, diagnostic_log, read_json
 from .profiles import BLOCK_ID
-from .web_review import converted_page_text, review_items, source_image, suggest_crop
+from .web_review import converted_block, converted_page_text, review_items, source_image, suggest_crop
 
 
 STATIC = Path(__file__).with_name("static")
@@ -23,6 +23,7 @@ ASSETS = {
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/review.js": ("review.js", "text/javascript; charset=utf-8"),
+    "/layout-review.js": ("layout-review.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -110,8 +111,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_response({"items": review_items(analysis, profile, epub),
                                     "can_suggest_crop": self.server.crop_detector is not None})
                 return
+            if parts == ["layout"]:
+                self.json_response({"items": list(jobs.layout_review(job))})
+                return
             if len(parts) == 2:
                 action, value = parts
+                if action == "layout" and BLOCK_ID.fullmatch(value):
+                    self.json_response(converted_block(epub, value))
+                    return
                 if action == "crop" and BLOCK_ID.fullmatch(value):
                     with ZipFile(epub) as archive:
                         content = archive.read(f"EPUB/images/{value}.png")
@@ -216,6 +223,15 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.crop_detector, self.server.jobs.source_path(job), analysis,
                         selection.get("page"), selection.get("caption"), self.server.jobs.poppler_bin,
                     ))
+                    return
+            if len(parts) == 5 and parts[:2] == ["api", "jobs"] and parts[3:] == ["review", "layout"]:
+                job = self.server.jobs.get(parts[2])
+                if job:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if self.headers.get_content_type() != "application/json" or not 1 <= length <= 2048:
+                        raise ValueError("Send the selected layout issue as JSON.")
+                    self.server.jobs.accept_layout_review(job, json.loads(self.rfile.read(length)))
+                    self.json_response({"reviewed": True})
                     return
             if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "revisions":
                 job = self.server.jobs.get(parts[2])

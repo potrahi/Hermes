@@ -116,6 +116,8 @@ Hermes saves uploads and job history in `output/web-jobs/` by default. After a s
 
 Open a completed conversion and select **Review crops**. The list contains figures with missing crops or unresolved crop checks. Draw a rectangle on the source page or enter its bounds in PDF points. Add or edit the description, then select the next figure. The browser keeps each valid draft for that conversion, including after a reload. Choose **Apply drafts and rebuild EPUB** to apply all saved drafts in one revision.
 
+Select **Review layout** to compare flagged technical material, code, uncertain hyphens, and other flagged blocks with the source PDF. The original region is highlighted beside the corresponding EPUB excerpt. If the excerpt looks right, choose **Mark reviewed**. Hermes saves the decision in the book's local profile and moves on without rebuilding. Review reports downloaded from an earlier conversion reflect the decisions at the time of that conversion.
+
 Hermes saves an editable, fingerprinted profile in `output/web-jobs/book-profiles/` and starts a revision from the original upload. The previous conversion remains in the history with its downloads. Matching uploads use the saved profile automatically. Use the profile JSON to edit structured table grids or equation regions.
 
 ### Preserve reading order on multicolumn pages

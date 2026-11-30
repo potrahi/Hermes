@@ -97,8 +97,8 @@ progress { width: 100%; height: .7rem; accent-color: var(--accent); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .review-panel { margin-top: 1rem; }
 .review-heading { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; }
-#review-form { display: grid; gap: .7rem; }
-#review-form select, #review-form input, #review-form textarea {
+#review-form, #layout-review-controls { display: grid; gap: .7rem; }
+.review-panel select, #review-form input, #review-form textarea {
   width: 100%;
   padding: .45rem;
   border: 1px solid var(--rule);
@@ -113,11 +113,18 @@ progress { width: 100%; height: .7rem; accent-color: var(--accent); }
 .review-comparison img { display: block; width: 100%; height: auto; border-radius: .2rem; }
 .crop-frame { position: relative; background: white; border: 1px solid var(--rule); }
 #crop-overlay { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+#layout-region {
+  position: absolute;
+  pointer-events: none;
+  outline: 2px solid var(--accent);
+  background: #572d5520;
+}
+#layout-page-choice { margin-bottom: .45rem; }
 .converted-text { white-space: pre-wrap; overflow-wrap: anywhere; font: .94rem/1.5 Georgia, serif; margin: 0; }
 #review-form fieldset { margin: 0; border: 1px solid var(--rule); border-radius: .4rem; }
 .crop-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .65rem; margin-top: .6rem; }
 .crop-fields label { min-width: 0; font-size: .9rem; }
-#save-revision { justify-self: start; }
+#save-revision, #accept-layout-review { justify-self: start; }
 @media (max-width: 42rem) {
   .workspace, .review-comparison { grid-template-columns: 1fr; }
   .downloads { align-items: flex-start; }

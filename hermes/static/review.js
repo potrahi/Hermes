@@ -159,6 +159,7 @@ async function loadFigure() {
 
 byId("open-review").addEventListener("click", async () => {
   if (!selectedJob) return;
+  closeLayoutReview();
   reviewJob = selectedJob;
   const requestId = ++loading;
   reviewPanel.hidden = false;

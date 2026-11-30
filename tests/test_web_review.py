@@ -4,10 +4,43 @@ from pathlib import Path
 from unittest.mock import Mock
 from zipfile import ZipFile
 
-from hermes.web_review import revised_profile, review_items, suggest_crop
+from hermes.web_review import (
+    accept_layout_item, converted_block, layout_items, revised_profile, review_items, suggest_crop,
+)
 
 
 class ReviewTests(unittest.TestCase):
+    def test_layout_queue_keeps_deferred_flags_and_preserves_other_decisions(self):
+        technical = {"block_id": "p1-1000-1000", "flag": "technical_content_pending"}
+        hyphen = {"block_id": "p1-1000-1000", "flag": "ambiguous_line_end_hyphen"}
+        crop = {"block_id": "p2-1000-1000", "flag": "caption_not_matched"}
+        deferred = {**technical, "action": "defer", "reason": "Check the PDF."}
+        report = {"review_report": {"unresolved": [technical, hyphen, crop], "accepted": []}}
+        profile = {"regions": [{"page": 2}], "reviews": [deferred]}
+        self.assertEqual(layout_items(report, profile), [technical, hyphen])
+        latest = accept_layout_item(report, profile, hyphen)
+        self.assertEqual(layout_items(report, latest), [technical])
+        self.assertEqual(latest["regions"], profile["regions"])
+        self.assertEqual(latest["reviews"][0], deferred)
+        self.assertEqual(accept_layout_item(report, latest, hyphen), latest)
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            accept_layout_item(report, latest, crop)
+
+    def test_layout_excerpt_uses_the_flagged_block_and_keeps_code_indented(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.epub"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("EPUB/section-001.xhtml", '<main><p>Unrelated prose</p>'
+                                 '<aside class="technical-review" id="p1-1000-1000">'
+                                 '<p>Layout needs review · PDF 1</p>'
+                                 '<pre>  a = 1\n    b = 2</pre></aside></main>')
+                archive.writestr("EPUB/section-002.xhtml",
+                                 '<main><figure id="p2-1000-1000"><img alt="Formula" /></figure></main>')
+                archive.writestr("EPUB/images/p2-1000-1000.png", b"image")
+            self.assertEqual(converted_block(path, "p1-1000-1000"),
+                             {"text": "  a = 1\n    b = 2", "has_image": False})
+            self.assertEqual(converted_block(path, "p2-1000-1000"), {"text": "", "has_image": True})
+
     def test_uncaptioned_crop_can_be_saved_as_an_uncaptioned_revision(self):
         analysis = {
             "page_count": 1, "pages": [{"width_pt": 200, "height_pt": 200}],

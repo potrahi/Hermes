@@ -10,7 +10,7 @@ from pathlib import Path
 from queue import Queue
 from uuid import UUID, uuid4
 
-from .web_review import editable_profile, review_items, revised_profile
+from .web_review import accept_layout_item, editable_profile, layout_items, review_items, revised_profile
 
 
 ARTIFACTS = {
@@ -120,6 +120,33 @@ class Jobs:
         saved = attempt / "profile.json"
         profile = editable_profile(analysis["source"]["sha256"], self.profiles, saved if saved.is_file() else None)
         return attempt, analysis, profile
+
+    def layout_review(self, job):
+        attempt, analysis, baseline = self.review_context(job)
+        profile_path = self.local_profiles / f'{analysis["source"]["sha256"]}.json'
+        latest = read_json(profile_path) if profile_path.is_file() else baseline
+        report = read_json(attempt / "review.json")
+        for item in layout_items(report, latest):
+            yield {
+                **item,
+                "source_regions": [
+                    {**region, **{key: analysis["pages"][region["page"] - 1][key]
+                                 for key in ("width_pt", "height_pt")}}
+                    for region in item["source_regions"]
+                ],
+            }
+
+    def accept_layout_review(self, job, selection):
+        if job["status"] != "completed":
+            raise ValueError("Wait for conversion to finish before reviewing its layout.")
+        attempt, analysis, baseline = self.review_context(job)
+        report = read_json(attempt / "review.json")
+        profile_path = self.local_profiles / f'{analysis["source"]["sha256"]}.json'
+        with self.lock:
+            latest = read_json(profile_path) if profile_path.is_file() else baseline
+            profile = accept_layout_item(report, latest, selection)
+            if profile != latest:
+                write_json(profile_path, profile)
 
     def records(self):
         for path in self.directory.glob("*/job.json"):
