@@ -54,11 +54,23 @@ def review_items(analysis, profile, epub_path):
                 "bbox_pt": box, "description": region["description"],
                 "asset": asset if f"EPUB/images/{asset}.png" in names else None,
             }
+            if region.get("unlabelled"):
+                items[key]["unlabelled"] = True
 
     automatic = {
         region_key(item["page"], item["caption"]): item
         for item in analysis.get("automatic_crops", {}).get("items", [])
     }
+    for key, outcome in automatic.items():
+        if key in registered or not outcome.get("unlabelled") or outcome["status"] != "applied":
+            continue
+        page, box = outcome["page"], outcome["bbox_pt"]
+        asset = f"p{page}-{round(box[0] * 100)}-{round(box[1] * 100)}"
+        items[key] = {
+            "page": page, "caption": outcome["caption"], "kind": "figure", "unlabelled": True,
+            "bbox_pt": box, "description": outcome["description"], "automatic": True,
+            "asset": asset if f"EPUB/images/{asset}.png" in names else None,
+        }
     for layout in analysis.get("layout", {}).get("pages", []):
         page = layout["page"]
         for candidate in layout["caption_candidates"]:
@@ -102,6 +114,8 @@ def revised_profile(analysis, baseline, latest, candidates, changes):
         "page": page, "kind": selected.get("kind", "figure"), "caption": selected["caption"],
         "bbox_pt": changes.get("bbox_pt"), "description": description.strip(),
     }
+    if selected.get("unlabelled"):
+        regions[key]["unlabelled"] = True
     profile = {**latest, "regions": list(regions.values())}
     parse_regions(profile["regions"], analysis)
     return profile

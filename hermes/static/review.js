@@ -92,7 +92,7 @@ async function loadFigure() {
     cropDescription.value = item.description;
     byId("review-comparison").hidden = false;
     setCrop(item.bbox_pt);
-    suggestCrop.hidden = !modelAvailable || item.kind !== "figure";
+    suggestCrop.hidden = !modelAvailable || item.kind !== "figure" || item.unlabelled;
     suggestCrop.disabled = false;
     showMessage("review-message", equation ? "Edit MathML in the book profile." :
       item.automatic ? "Automatically cropped. Compare the edges with the source page." :

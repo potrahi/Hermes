@@ -38,6 +38,19 @@ class RegionTests(unittest.TestCase):
         html = render_preview({"title": "A chapter", "blocks": blocks})
         self.assertIn('<figcaption id="caption-1">Figure 1-1. Diagram</figcaption>', html)
 
+    def test_caption_printed_above_figure_stays_above_it(self):
+        caption = {
+            "id": "caption", "kind": "caption", "runs": [Run("Figure 2-1. Workflow")],
+            "source_regions": [{"page": 5, "bbox_pt": [12, 20, 140, 32]}], "review_flags": [],
+        }
+        figure = {
+            "id": "figure", "kind": "figure", "runs": [],
+            "source_regions": [{"page": 5, "bbox_pt": [12, 36, 150, 180]}], "review_flags": [],
+            "asset": {"caption_label": "Figure 2-1", "description": "A workflow.", "image_base64": "AAAA"},
+        }
+        html = render_preview({"title": "A chapter", "blocks": attach_captions([caption, figure])})
+        self.assertLess(html.index('<figcaption id="caption">'), html.index('<img src="data:'))
+
 
 if __name__ == "__main__":
     unittest.main()

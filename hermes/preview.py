@@ -191,7 +191,8 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
         footnote = FOOTNOTE_MARKER.match(text)
         code = read_code_row(row)
         if caption:
-            yield Line(number, bbox, flow_top, runs, "caption")
+            yield Line(number, bbox, flow_top, runs, "caption", font=spans[-1].font,
+                       caption_body_left=spans[1].left if len(spans) > 1 else None)
         elif code:
             yield Line(number, bbox, flow_top, (Run(code[0]),), "code", code_pitch=code[1])
         elif footnote and flow_top >= height * 0.55 and all(
@@ -208,7 +209,7 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
         elif len(spans) == 1 and fallback_heading(spans[0], text, typical, size):
             yield Line(number, bbox, flow_top, runs, "heading", level=3)
         else:
-            yield Line(number, bbox, flow_top, runs, "paragraph", flow_left=flow_left)
+            yield Line(number, bbox, flow_top, runs, "paragraph", flow_left=flow_left, font=spans[0].font)
 
 
 def visual_chapter_opener(lines, source_page, size):
@@ -332,7 +333,9 @@ def same_block(block, previous, line, spacing, size, body_bounds):
     if kind == "review":
         return line.kind == "review" and gap <= size * 2.3
     if kind == "caption":
-        return line.kind == "paragraph" and gap <= spacing * 0.96 and abs(line.bbox[0] - previous.bbox[0]) < size
+        left = previous.caption_body_left if previous.caption_body_left is not None else previous.bbox[0]
+        return (line.kind == "paragraph" and line.font == previous.font and 0 < gap <= spacing * 1.18
+                and abs(line.bbox[0] - left) < size and not STOP.search(previous.text))
     if kind == "reference":
         return line.kind == "paragraph" and gap <= spacing * 1.42
     if line.kind != "paragraph" or kind not in ("paragraph", "list_item") or gap > spacing * 1.42:
@@ -434,11 +437,14 @@ def render_blocks(blocks, *, image_sources=None, link_target=None):
             caption_text = escape(asset["caption_label"]) if caption is None else render_runs(caption["runs"])
             if block["kind"] == "figure":
                 source = image_sources[block["id"]] if epub else f'data:image/png;base64,{asset["image_base64"]}'
-                return (
-                    f'<figure {attributes}><img src="{escape(source, quote=True)}"'
-                    f' alt="{escape(asset["description"], quote=True)}" />'
-                    f'<figcaption id="{caption_id}">{caption_text}</figcaption></figure>'
-                )
+                picture = f'<img src="{escape(source, quote=True)}" alt="{escape(asset["description"], quote=True)}" />'
+                if asset.get("unlabelled"):
+                    return f'<figure {attributes}>{picture}</figure>'
+                label = f'<figcaption id="{caption_id}">{caption_text}</figcaption>'
+                figure_box = block["source_regions"][0].get("bbox_pt")
+                label_box = caption["source_regions"][0].get("bbox_pt") if caption else None
+                content = label + picture if label_box and figure_box and label_box[3] <= figure_box[1] else picture + label
+                return f'<figure {attributes}>{content}</figure>'
             head, *rows = asset["rows"]
             headers = "".join(f'<th scope="col">{escape(cell)}</th>' for cell in head)
             data = []

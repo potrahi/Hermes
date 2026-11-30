@@ -89,6 +89,28 @@ def caption_box(entry):
     return entry.get("caption_bbox_pt", entry["bbox_pt"])
 
 
+def column_at(box, bands):
+    for index, band in enumerate(bands):
+        if band.top <= box[1] and box[3] <= band.bottom:
+            low, high = band.gutter
+            if box[2] <= low:
+                return index, 0
+            if box[0] >= high:
+                return index, 1
+    return None
+
+
+def horizontal_overlap(a, b):
+    return max(0, min(a[2], b[2]) - max(a[0], b[0]))
+
+
+def caption_distance(box, caption):
+    shared = horizontal_overlap(box, caption)
+    if shared < 0.35 * min(box[2] - box[0], caption[2] - caption[0]):
+        return math.inf
+    return max(0, caption[1] - box[3], box[1] - caption[3])
+
+
 def boundary_candidates(detections, discovered, excluded, spans):
     refined = [
         Detection(item["bbox_pt"], item.get("model_confidence", 0), tuple(item["sources"]))
@@ -107,8 +129,9 @@ def boundary_candidates(detections, discovered, excluded, spans):
     ]
 
 
-def choose_crop(detections, caption, geometry, caption_boxes):
-    left, top, right, bottom = caption_box(caption)
+def rank_crops(detections, caption, geometry, caption_boxes, bands):
+    bounds = caption_box(caption)
+    caption_column = column_at(bounds, bands)
     candidates = []
     for detection in detections:
         x1, y1, x2, y2 = detection.box
@@ -116,29 +139,74 @@ def choose_crop(detections, caption, geometry, caption_boxes):
             0 <= x1 < x2 <= geometry["width_pt"] and 0 <= y1 < y2 <= geometry["height_pt"]
         ):
             continue
-        gap = max(0, top - y2, y1 - bottom)
-        shared_width = max(0, min(right, x2) - max(left, x1))
+        gap = caption_distance(detection.box, bounds)
+        crop_column = column_at(detection.box, bands)
         if ((detection.score < SUGGEST_CONFIDENCE and not detection.confirmed_boundary)
                 or gap > 75 or x2 - x1 < 20 or y2 - y1 < 14
-                or shared_width < 0.35 * min(right - left, x2 - x1)
+                or (caption_column is not None and crop_column is not None and caption_column != crop_column)
                 or any(intersects(detection.box, box) for box in caption_boxes)):
             continue
+        corridor = (x1, min(y2, bounds[3]), x2, max(y1, bounds[1]))
+        if any(box != bounds and intersects(corridor, box)
+               and caption_distance(detection.box, box) < gap for box in caption_boxes):
+            continue
         score = max(AUTO_CONFIDENCE, detection.score) if detection.confirmed_boundary else detection.score
-        candidates.append((gap + 24 * (1 - score), detection))
-    candidates.sort(key=lambda entry: entry[0])
+        left_offset = min(8, abs(x1 - bounds[0]) * .05)
+        candidates.append((gap + left_offset + 24 * (1 - score), detection))
+    return sorted(candidates, key=lambda entry: entry[0])
+
+
+def choose_crop(detections, caption, geometry, caption_boxes):
+    candidates = rank_crops(detections, caption, geometry, caption_boxes, ())
     if not candidates:
         return None, "no_matching_detection"
     rank, best = candidates[0]
     if any(other_rank - rank < 9 and not similar_boxes(best.box, other.box)
            for other_rank, other in candidates[1:]):
         return None, "ambiguous_detection"
+    return padded_crop(best, geometry, caption_boxes), None
+
+
+def padded_crop(best, geometry, caption_boxes):
     # A small margin prevents the detector's rounding from cutting the original artwork.
     x1, y1, x2, y2 = best.box
     box = (max(0, x1 - 2), max(0, y1 - 2), min(geometry["width_pt"], x2 + 2),
            min(geometry["height_pt"], y2 + 2))
     if any(intersects(box, caption_box) for caption_box in caption_boxes):
         box = best.box
-    return Detection(box, best.score, best.sources), None
+    return Detection(box, best.score, best.sources)
+
+
+def assign_crops(detections, captions, geometry, caption_boxes, bands):
+    options = {label: rank_crops(detections, caption, geometry, caption_boxes, bands)
+               for label, caption in captions}
+    eligible = {label for label, ranked in options.items() if ranked}
+    matches = {}
+    while options:
+        clear = []
+        for label, ranked in options.items():
+            if not ranked:
+                continue
+            cost, best = ranked[0]
+            if any(other_cost - cost < 9 and not similar_boxes(best.box, other.box)
+                   for other_cost, other in ranked[1:]):
+                continue
+            if any(other_cost - cost < 9 and similar_boxes(best.box, other.box)
+                   for other_label, alternatives in options.items() if label != other_label
+                   for other_cost, other in alternatives):
+                continue
+            clear.append((cost, label, best))
+        if not clear:
+            break
+        _, label, best = min(clear, key=lambda match: match[0])
+        matches[label] = padded_crop(best, geometry, caption_boxes), None
+        del options[label]
+        for other_label, ranked in options.items():
+            options[other_label] = [(cost, item) for cost, item in ranked if not similar_boxes(item.box, best.box)]
+    for label, _ in captions:
+        if label not in matches:
+            matches[label] = None, "ambiguous_detection" if label in eligible else "no_matching_detection"
+    return matches
 
 
 def similar_boxes(a, b):
@@ -158,6 +226,37 @@ def caption_description(label, caption):
     match = CAPTION_PREFIX.match(caption["text"])
     content = caption.get("caption_text", caption["text"])[match.end():].strip() if match else ""
     return (content or f"Illustration for {label}.")[:1000]
+
+
+def unlabelled_crops(prepared, page, candidates, caption_boxes, spans, bands):
+    regions = prepared.regions.get(page, [])
+    used_labels = {region.caption for region in regions}
+    results = []
+    for index, candidate in enumerate(candidates, 1):
+        box = candidate["bbox_pt"]
+        sources = set(candidate["sources"])
+        label = f"Illustration without a caption ({index})"
+        if ("pdf_image" not in sources or not sources.intersection({"pdf_drawing", "layout_model"})
+                or label in used_labels
+                or any(caption_distance(box, other) <= 75 for other in caption_boxes)
+                or any(intersects(box, region.box) for region in regions)
+                or any(intersects(box, span) for span in spans)):
+            continue
+        column = column_at(box, bands)
+        if bands and column is None:
+            continue
+        if not any(column_at(span, bands) == column and horizontal_overlap(box, span) > 0
+                   and (span[3] <= box[1] or span[1] >= box[3]) for span in spans):
+            continue
+        description = f"Illustration from PDF page {page}."
+        regions = prepared.regions.setdefault(page, regions)
+        regions.append(Region(box, label, description, unlabelled=True))
+        results.append({
+            "page": page, "caption": label, "status": "applied", "unlabelled": True,
+            "bbox_pt": box, "description": description, "confidence": candidate.get("model_confidence"),
+            "boundary_sources": candidate["sources"],
+        })
+    return results
 
 
 def add_automatic_crops(prepared, detector, progress):
@@ -221,15 +320,14 @@ def add_automatic_crops(prepared, detector, progress):
             "page": page, "signals": signals,
             "candidates": page_candidates,
         })
-        if not captions:
-            continue
         caption_boxes = [caption_box(entry) for entry in layout["caption_candidates"]
                          if not entry["possible_inline_reference"]]
         spans = [span.evidence()["bbox_pt"] for span in read_spans(prepared.pages[page - 1], prepared.fonts)]
+        bands = prepared.profile.reading_order.get(page, ())
         excluded = [*caption_boxes, *(region.box for region in prepared.regions.get(page, ()))]
         boundaries = boundary_candidates(detections, page_candidates, excluded, spans)
-        proposals = [(label, entry, *choose_crop(boundaries, entry, geometry, caption_boxes))
-                     for label, entry in captions]
+        assignments = assign_crops(boundaries, captions, geometry, caption_boxes, bands)
+        proposals = [(label, entry, *assignments[label]) for label, entry in captions]
         for label, caption, match, reason in proposals:
             result = {"page": page, "caption": label, "status": "needs_review"}
             if error:
@@ -256,6 +354,10 @@ def add_automatic_crops(prepared, detector, progress):
             if reason:
                 result["reason"] = reason
             outcomes.append(result)
+        if "scan_or_graphic_page" not in signals:
+            margins = {tuple(entry["bbox_pt"]) for entry in layout.get("margin_candidates", [])}
+            body = [box for box in spans if tuple(box) not in margins]
+            outcomes.extend(unlabelled_crops(prepared, page, page_candidates, caption_boxes, body, bands))
     report["automatic_crops"] = {
         "model": MODEL_NAME, "items": outcomes, "target_pages": len(targets),
         "discovery": {

@@ -47,6 +47,8 @@ class Line:
     code_pitch: float | None = None
     flow_left: float | None = None
     asset: dict | None = None
+    font: tuple[str, float] | None = None
+    caption_body_left: float | None = None
 
     @property
     def text(self):

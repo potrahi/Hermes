@@ -75,3 +75,16 @@ The counts for discovery are the same with saved profiles. Hermes found the nati
 | With saved profiles | 9 / 13 | 4 / 11 | 8 | 3 | 0 |
 
 On DDIA page 140, the native artwork bounds recovered the Thrift BinaryProtocol title and outer frame. On the full-page raster control, the candidate grew from the central flowchart to the full panel, including its title and lower text, while excluding adjacent prose. Low-confidence drawing groups without supporting image bounds retain the standard confidence gate. Three inserted crops still need review. Two lack a unique reading-order anchor and one falls below the reference coverage threshold.
+
+### Caption assignment and placement after 15d
+
+Corrected two reading anchors in Fundamentals on pages 60 and 120 against the original text. The reference rectangles and split assignments stayed the same. Both versions below were run against those corrected anchors.
+
+| Version | Settings | Development passes | Holdout passes | Missing | Inserted crops needing review | Extra |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 15c | Without saved profiles | 9 / 13 | 4 / 11 | 9 | 2 | 0 |
+| 15d | Without saved profiles | 11 / 13 | 4 / 11 | 7 | 2 | 0 |
+| 15c | With saved profiles | 10 / 13 | 4 / 11 | 8 | 2 | 0 |
+| 15d | With saved profiles | 12 / 13 | 4 / 11 | 6 | 2 | 0 |
+
+The uncaptioned control now appears between the two source paragraphs. On Fundamentals page 312, Figure 8-11 now attaches to its two-line printed caption while the footnote that mentions the same number stays separate. The slice export preserved both illustrations on page 60 and their distinct captions in reading order. EPUBCheck passed both the captionless and Fundamentals slice exports. On the holdout, five figures remain missing and two inserted crops still fall short of the reference coverage threshold.

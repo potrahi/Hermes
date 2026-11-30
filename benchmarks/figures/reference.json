@@ -23,9 +23,9 @@
     {"id": "fundamentals", "pdf": "Fundamentals of Data Engineering (Reis, JoeHousley, Matt) (Z-Library).pdf", "sha256": "7c7b266be2d7aadc2136945ba7519cbb922264f1ae5f80cc5709e47243dc1e05", "pages": [
       {"page": 58, "split": "development", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
       {"page": 59, "split": "development", "figures": [{"caption": "Figure 2-1", "bbox_pt": [70.7, 52.1, 433.3, 236.2], "reading_anchor": {"relation": "before", "text": "We begin the data engineering lifecycle"}}]},
-      {"page": 60, "split": "development", "figures": [{"caption": "Figure 2-2", "bbox_pt": [70.7, 53.3, 433.3, 143.5], "reading_anchor": {"relation": "before", "text": "Generation: Source Systems"}}, {"caption": "Figure 2-3", "bbox_pt": [70.7, 464.2, 433.3, 551.0], "reading_anchor": {"relation": "after", "text": "Most application databases"}}]},
+      {"page": 60, "split": "development", "figures": [{"caption": "Figure 2-2", "bbox_pt": [70.7, 53.3, 433.3, 143.5], "reading_anchor": {"relation": "before", "text": "Generation: Source Systems"}}, {"caption": "Figure 2-3", "bbox_pt": [70.7, 464.2, 433.3, 551.0], "reading_anchor": {"relation": "after", "text": "applications often consist of many small service/database pairs"}}]},
       {"page": 61, "split": "development", "figures": [{"caption": "Figure 2-4", "bbox_pt": [70.7, 108.8, 433.3, 266.3], "reading_anchor": {"relation": "before", "text": "Evaluating source systems"}}]},
-      {"page": 120, "split": "holdout", "figures": [{"caption": "Figure 3-8", "bbox_pt": [70.7, 500.1, 433.3, 541.8], "reading_anchor": {"relation": "after", "text": "The workflow first starts"}}]},
+      {"page": 120, "split": "holdout", "figures": [{"caption": "Figure 3-8", "bbox_pt": [70.7, 500.1, 433.3, 541.8], "reading_anchor": {"relation": "after", "text": "An event must be produced and routed"}}]},
       {"page": 121, "split": "holdout", "figures": [{"caption": "Figure 3-9", "bbox_pt": [70.7, 177.1, 433.3, 263.9], "reading_anchor": {"relation": "before", "text": "Brownfield Versus Greenfield Projects"}}]},
       {"page": 122, "split": "holdout", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
       {"page": 123, "split": "holdout", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},

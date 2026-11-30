@@ -201,6 +201,11 @@ def profile_layout(document, fonts, bookmarks):
                     ]
                     if nearby:
                         continuation = min(nearby, key=lambda other: other.left)
+                        if span.text[-1:] not in ".:" and re.match(
+                            r"^(?:and|or|above|below|illustrates?|shows?|depicts?|describes?)\b",
+                            continuation.text, re.I,
+                        ):
+                            entry["possible_inline_reference"] = True
                         label_box = entry["bbox_pt"]
                         text_box = continuation.evidence()["bbox_pt"]
                         entry["caption_text"] = f"{span.text} {continuation.text}"

@@ -5,8 +5,9 @@ from unittest.mock import Mock, patch
 from xml.etree.ElementTree import fromstring
 
 from hermes.crop_boundaries import extend_edge
-from hermes.crop_detection import Detection, add_automatic_crops, boundary_candidates, choose_crop
+from hermes.crop_detection import Detection, add_automatic_crops, assign_crops, boundary_candidates, choose_crop
 from hermes.figure_discovery import drawing_groups, figure_candidates, page_frame, pdf_box
+from hermes.profiles import BookProfile
 from hermes.regions import Region
 
 
@@ -16,6 +17,20 @@ PAGE = {"width_pt": 400, "height_pt": 600}
 
 
 class CropDetectionTests(unittest.TestCase):
+    def test_page_assignment_separates_stacked_figures_and_leaves_ties_unmatched(self):
+        second = {**CAPTION, "bbox_pt": [60, 450, 320, 464]}
+        captions = [("Figure 1-1", CAPTION), ("Figure 1-2", second)]
+        boxes = [item["bbox_pt"] for _, item in captions]
+        upper = Detection((65, 80, 315, 224), .84)
+        lower = Detection((65, 278, 315, 439), .95)
+        result = assign_crops([lower, upper], captions, PAGE, boxes, ())
+        self.assertEqual(result["Figure 1-1"][0].box[1], 78)
+        self.assertEqual(result["Figure 1-2"][0].box[1], 276)
+        tied = [(label, {**CAPTION, "bbox_pt": [62, y, 273, y + 10]})
+                for label, y in (("Figure 1-1", 67), ("Figure 1-2", 227))]
+        self.assertTrue(all(result[0] is None for result in
+                            assign_crops([upper], tied, PAGE, [item["bbox_pt"] for _, item in tied], ()).values()))
+
     def test_matching_native_boundary_replaces_a_partial_model_box(self):
         model = Detection((70, 130, 300, 220), .68)
         bounds = (65, 90, 312, 224)
@@ -53,6 +68,7 @@ class CropDetectionTests(unittest.TestCase):
                           ' height="12">Nearby paragraph</text></page>')
         source = SimpleNamespace(
             source=Path("book.pdf"), poppler_bin=None, fonts={}, pages=[None, page], regions={2: [original]},
+            profile=BookProfile(),
             report={"pages": [PAGE, PAGE], "layout": {"pages": [
                 {"page": 1, "caption_candidates": []},
                 {"page": 2, "caption_candidates": [CAPTION, {**CAPTION, "label": "1-2",
@@ -78,8 +94,11 @@ class CropDetectionTests(unittest.TestCase):
         geometry.return_value = ({2: ([box], [], False), 3: ([], [], False)}, [])
         detector = Mock()
         detector.detect.return_value = [Detection((62, 67, 249, 173), .87)]
+        page = fromstring('<page number="2"><text left="60" top="190" width="150"'
+                          ' height="12">Text below the diagram.</text></page>')
         source = SimpleNamespace(
-            source=Path("book.pdf"), poppler_bin=None, regions={},
+            source=Path("book.pdf"), poppler_bin=None, regions={}, profile=BookProfile(),
+            fonts={}, pages=[None, page, None],
             report={"pages": [PAGE, PAGE, PAGE], "layout": {"pages": [
                 {"page": page, "caption_candidates": []} for page in (1, 2, 3)
             ]}},
@@ -87,11 +106,12 @@ class CropDetectionTests(unittest.TestCase):
         add_automatic_crops(source, detector, Mock())
         detector.detect.assert_called_once_with(source.source, 2, PAGE, None)
         result = source.report["automatic_crops"]
-        self.assertEqual(result["items"], [])
+        [region] = source.regions[2]
+        self.assertTrue(region.unlabelled)
+        self.assertTrue(result["items"][0]["unlabelled"])
         self.assertEqual(result["discovery"]["pages"][0]["candidates"], [{
             "bbox_pt": box, "sources": ["pdf_image", "layout_model"], "model_confidence": .87,
         }])
-        self.assertEqual(source.regions, {})
 
     def test_drawings_group_locally_and_page_furniture_is_filtered(self):
         paths = [(60, 90, 100, 115), (103, 95, 155, 112), (155, 90, 200, 115), (103, 114, 155, 133),

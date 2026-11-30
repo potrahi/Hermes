@@ -8,6 +8,26 @@ from hermes.web_review import revised_profile, review_items, suggest_crop
 
 
 class ReviewTests(unittest.TestCase):
+    def test_uncaptioned_crop_can_be_saved_as_an_uncaptioned_revision(self):
+        analysis = {
+            "page_count": 1, "pages": [{"width_pt": 200, "height_pt": 200}],
+            "automatic_crops": {"items": [{
+                "page": 1, "caption": "Illustration without a caption (1)", "bbox_pt": [10, 20, 40, 50],
+                "description": "Illustration from PDF page 1.", "unlabelled": True, "status": "applied",
+            }]},
+        }
+        profile = {"regions": []}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.epub"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("EPUB/images/p1-1000-2000.png", b"image")
+            [item] = review_items(analysis, profile, path)
+        self.assertTrue(item["unlabelled"])
+        self.assertEqual(item["asset"], "p1-1000-2000")
+        change = {**item, "description": "A workflow diagram."}
+        revised = revised_profile(analysis, profile, profile, [item], change)
+        self.assertTrue(revised["regions"][0]["unlabelled"])
+
     def test_suggestion_reuses_refined_bounds_recorded_by_conversion(self):
         detector = Mock()
         suggestion = {"bbox_pt": [20, 30, 100, 160], "confidence": None, "description": "A diagram."}
