@@ -87,17 +87,22 @@ class EpubTests(unittest.TestCase):
         sections = book_sections(outline, 5)
         self.assertEqual([(span.first_page, span.last_page) for span in sections], [(2, 2), (3, 4), (5, 5)])
         inventory = {
-            1: {"status": "cover"}, 2: {"status": "blank"}, 3: {"status": "reflowed_with_source_image"},
+            1: {"status": "cover"}, 2: {"status": "reflowed_with_source_image", "fallback_reason": "printed_contents"},
+            3: {"status": "reflowed_with_source_image"},
             4: {"status": "blank"}, 5: {"status": "reflowed"},
         }
         book = {
             "title": "Example", "metadata": {"language": "en"}, "source": {"sha256": "example"},
-            "inventory": inventory, "snapshots": {1: png, 3: png}, "sections": [
+            "inventory": inventory, "snapshots": {1: png, 2: png, 3: png}, "sections": [
                 {"title": section.title, "depth": section.depth, "pages": [section.first_page, section.last_page],
                  "blocks": insert_page_markers([], section, inventory)}
                 for section in sections
             ],
         }
+        book["sections"][0]["blocks"].append({
+            "kind": "contents", "id": "book-contents", "source_regions": [{"page": 2}],
+            "review_flags": [], "runs": [],
+        })
         book["sections"][1]["blocks"].insert(1, {
             "id": "ref-3", "kind": "paragraph", "source_regions": [{"page": 3}], "review_flags": [],
             "runs": [Run("See Chapter 1", href="#pdf-page-5")],
@@ -109,12 +114,17 @@ class EpubTests(unittest.TestCase):
                 chapter = ET.fromstring(archive.read("EPUB/section-002.xhtml"))
                 links = [node.get("href") for node in chapter.findall(".//{*}a")]
                 self.assertEqual(links, ["source-0003.xhtml", "section-003.xhtml#pdf-page-5"])
+                contents = ET.fromstring(archive.read("EPUB/section-001.xhtml")).find(".//{*}nav")
+                self.assertEqual([node.get("href") for node in contents.findall(".//{*}a")], [
+                    "section-002.xhtml#pdf-page-3", "section-003.xhtml#pdf-page-5", "source-0002.xhtml",
+                ])
                 nav = ET.fromstring(archive.read("EPUB/nav.xhtml"))
                 page_list = nav.find('.//{*}nav[@{http://www.idpf.org/2007/ops}type="page-list"]')
                 self.assertEqual([node.text for node in page_list.findall(".//{*}a")], ["1", "2", "3", "4", "5"])
                 package = ET.fromstring(archive.read("EPUB/package.opf"))
                 self.assertEqual(package.find('.//{*}item[@properties="cover-image"]').get("href"), "images/source-0001.png")
-                self.assertEqual(package.find('.//{*}itemref[@linear="no"]').get("idref"), "source-0003")
+                self.assertEqual([item.get("idref") for item in package.findall('.//{*}itemref[@linear="no"]')],
+                                 ["source-0002", "source-0003"])
 
 
 if __name__ == "__main__":

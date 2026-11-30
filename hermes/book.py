@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from .crop_detection import add_automatic_crops
+from .contents import printed_contents
 from .equations import equation_report
 from .inspection import render_pdf_page
 from .links import resolve_links
@@ -87,7 +88,7 @@ def snapshot_pages(prepared, pages, progress):
         return images
 
 
-def page_inventory(prepared, blocks, sections):
+def page_inventory(prepared, blocks, sections, contents_pages=()):
     report = prepared.report
     inventory = {1: {"page": 1, "status": "cover", "section": "Cover"}}
     for section in sections:
@@ -110,6 +111,8 @@ def page_inventory(prepared, blocks, sections):
         if entry["status"] == "needs_review":
             fallback[entry["page"]] = "column_boundaries_need_review"
     automatic = report.get("automatic_crops", {})
+    for page in contents_pages:
+        fallback[page] = "printed_contents"
     for entry in automatic.get("items", []):
         reason = "automatic_figure_crop" if entry["status"] == "applied" else "figure_crop_needs_review"
         fallback.setdefault(entry["page"], reason)
@@ -127,6 +130,7 @@ def page_inventory(prepared, blocks, sections):
     missing = set(report["pages_without_text"])
     represented = {region["page"] for block in blocks for region in block["source_regions"]}
     missing.update(set(inventory) - represented)
+    missing.difference_update(contents_pages)
     missing.discard(1)
     for block in blocks:
         if block["kind"] == "equation":
@@ -159,7 +163,8 @@ def insert_page_markers(blocks, section, inventory):
         if status == "cover" and "ocr_status" in inventory[number]:
             block["original"] = "cover.xhtml"
         if status == "reflowed_with_source_image":
-            block["original"] = f"source-{number:04}.xhtml"
+            if inventory[number].get("fallback_reason") != "printed_contents":
+                block["original"] = f"source-{number:04}.xhtml"
         if status == "source_image_only":
             block["page_image"] = f"images/source-{number:04}.png"
         return block
@@ -190,12 +195,21 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
         include_first_page |= 1 in report["pages_without_text"] and 1 not in prepared.regions
         if not include_first_page:
             recover_page(prepared, 1)
-    sections = book_sections(report["bookmarks"], total, include_first_page=include_first_page)
+    contents_pages, inferred_chapters = printed_contents(prepared)
+    sections = book_sections(report["bookmarks"] or inferred_chapters, total, include_first_page=include_first_page)
+    skip_pages = set(contents_pages)
     manuscripts = []
     heading_issues = []
     for section in sections:
         progress(f"Reconstructing {section.title}", 15 + section.first_page * 35 // total)
-        title, blocks, issues = reconstruct_preview(prepared, section.first_page, section.last_page, section.title)
+        title, blocks, issues = reconstruct_preview(prepared, section.first_page, section.last_page, section.title,
+                                                    skip_pages=skip_pages)
+        if contents_pages and section.first_page <= contents_pages[0] <= section.last_page:
+            entry = {"kind": "contents", "id": "book-contents", "runs": [], "review_flags": [],
+                     "source_regions": [{"page": contents_pages[0]}]}
+            position = next((i for i, block in enumerate(blocks)
+                             if block["source_regions"][0]["page"] > contents_pages[0]), len(blocks))
+            blocks.insert(position, entry)
         manuscripts.append((section, title, blocks))
         heading_issues.extend(issues)
 
@@ -205,7 +219,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
     manuscripts = [(section, title, attach_captions(blocks)) for section, title, blocks in manuscripts]
     blocks = [block for _, _, section_blocks in manuscripts for block in section_blocks]
     progress("Checking source page coverage", 55)
-    inventory = page_inventory(prepared, blocks, sections)
+    inventory = page_inventory(prepared, blocks, sections, contents_pages)
     pages = [
         page for page, row in inventory.items()
         if row["status"] in ("cover", "source_image_only", "reflowed_with_source_image")
@@ -233,5 +247,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
             **({"equations": equations} if equations else {}),
             "link_summary": links,
             "review_report": review_report(blocks, prepared.profile, 1, total, heading_issues),
+            "callout_count": sum("callout_side" in block.get("asset", {}) for block in blocks),
+            "printed_contents_pages": contents_pages,
         },
     }

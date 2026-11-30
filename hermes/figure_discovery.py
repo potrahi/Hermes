@@ -1,5 +1,6 @@
 import math
 from collections import defaultdict
+from hashlib import sha256
 
 
 def area(box):
@@ -93,7 +94,7 @@ def pdf_box(obj, frame, rotation, geometry):
     return tuple(round(value, 2) for value in (max(0, x1), max(0, y1), min(width, x2), min(height, y2)))
 
 
-def page_geometry(page, geometry, api):
+def page_geometry(page, geometry, api, icons=None):
     width, height = geometry["width_pt"], geometry["height_pt"]
     frame, rotation = page_frame(page, geometry)
     images, paths = [], []
@@ -108,6 +109,11 @@ def page_geometry(page, geometry, api):
                 raster_page = True
             if not page_sized and plausible_figure(box, width, height):
                 images.append(box)
+            if (icons is not None and not page_sized and 18 <= box[2] - box[0] <= 80
+                    and 18 <= box[3] - box[1] <= 80 and not page_decoration(box, width, height)):
+                data = obj.get_data(decode_simple=True)
+                if len(data):
+                    icons.append((sha256(data).digest(), box))
         elif (max(box[2] - box[0], box[3] - box[1]) >= 4 and area(box) < width * height * 0.55
               and not page_decoration(box, width, height)):
             paths.append(box)
@@ -116,7 +122,7 @@ def page_geometry(page, geometry, api):
     return images, drawings, raster_page, tuple(dict.fromkeys(paths))
 
 
-def document_geometry(source, pages):
+def document_geometry(source, pages, *, icons_by_page=None):
     import pypdfium2
     from pypdfium2 import raw
 
@@ -127,7 +133,10 @@ def document_geometry(source, pages):
             try:
                 page = document[page_number - 1]
                 try:
-                    results[page_number] = page_geometry(page, geometry, raw)
+                    icons = [] if icons_by_page is not None else None
+                    results[page_number] = page_geometry(page, geometry, raw, icons)
+                    if icons:
+                        icons_by_page[page_number] = icons
                 finally:
                     page.close()
             except (pypdfium2.PdfiumError, ValueError) as error:

@@ -8,7 +8,8 @@ from uuid import NAMESPACE_URL, uuid5
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-from .preview import render_blocks
+from .contents import contents_title
+from .preview import CALLOUT_CSS, render_blocks
 
 
 CONTAINER = """<?xml version="1.0" encoding="UTF-8"?>
@@ -30,9 +31,12 @@ figcaption, caption, .caption { font-size: .9em; text-align: left; font-style: i
 table { border-collapse: collapse; line-height: 1.35 }
 th, td { border: 1px solid currentColor; padding: .3em .5em; text-align: left; vertical-align: top }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85em }
-.technical-review { border: 1px solid currentColor; padding: .5em; margin: 1em 0 }
+.technical-review { border-inline-start: 2px solid GrayText; padding-inline-start: .65em; margin: 1em 0 }
+.technical-review > p { font-size: .85em; margin-bottom: .3em }
 .source-page { font-size: .85em }
-"""
+.book-contents ol { list-style: none; padding-inline-start: 1em }
+.book-contents li { margin: .45em 0 }
+""" + CALLOUT_CSS
 
 
 def write_epub(preview, destination):
@@ -219,6 +223,19 @@ def write_book_epub(book, destination):
     }
     images = {f"images/source-{page:04}.png": contents for page, contents in book["snapshots"].items()}
     toc = [(0, "Cover", "cover.xhtml")]
+    chapter_entries = [
+        (section["depth"], section["title"], f'{path}#pdf-page-{section["pages"][0]}')
+        for path, section in sections if not contents_title(section["title"])
+        and section["title"].casefold() not in ("front matter", "copyright", "title page")
+    ]
+    printed_pages = [number for number, entry in book["inventory"].items()
+                     if entry.get("fallback_reason") == "printed_contents"]
+    original = (f'<p class="source-page"><a href="source-{printed_pages[0]:04}.xhtml">Original PDF contents</a></p>'
+                if printed_pages else "")
+    in_book_contents = (
+        '<nav class="book-contents" id="book-contents" epub:type="toc"><h1>Contents</h1>'
+        + ordered_list(nested_entries(chapter_entries)) + original + "</nav>"
+    )
     mathml = set()
     for path, section in sections:
         figures = {}
@@ -236,7 +253,8 @@ def write_book_epub(book, destination):
                 text = "".join(run.text for run in block["runs"])
                 toc.append((depth + block["level"] - 1, text, f'{path}#{block["id"]}'))
         body = render_blocks(
-            section["blocks"], image_sources=figures, link_target=lambda value: book_link(value, path, anchors)
+            section["blocks"], image_sources=figures, link_target=lambda value: book_link(value, path, anchors),
+            contents=in_book_contents,
         )
         resources[path] = xhtml_document(section["title"], language, f"<main>\n{body}\n</main>")
 
@@ -250,9 +268,12 @@ def write_book_epub(book, destination):
             path = f"source-{number:04}.xhtml"
             label = f"Original PDF page {number}"
             supplements.append(path)
+            next_contents = ""
+            if number in printed_pages and number + 1 in printed_pages:
+                next_contents = f'<p><a href="source-{number + 1:04}.xhtml">Next original contents page</a></p>'
             resources[path] = xhtml_document(
                 label, language, f'<main><h1>{label}</h1><figure><img src="images/source-{number:04}.png"'
-                f' alt="{label}" /></figure><p><a href="{location}">Return to the book</a></p></main>',
+                f' alt="{label}" /></figure>{next_contents}<p><a href="{location}">Return to the book</a></p></main>',
             )
 
     contents = f'<nav epub:type="toc" id="toc"><h1>Contents</h1>{ordered_list(nested_entries(toc))}</nav>'

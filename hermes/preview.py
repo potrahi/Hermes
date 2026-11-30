@@ -1,12 +1,15 @@
 import base64
-from dataclasses import asdict, dataclass, replace
+import re
+from dataclasses import asdict, dataclass, field, replace
 from html import escape
 from itertools import groupby
 from pathlib import Path
 from xml.etree.ElementTree import Element
 
+from .callouts import find_callouts
 from .columns import ColumnFlow
 from .equations import equation_report, render_mathml
+from .figure_discovery import same_region
 from .inspection import inspect_document, render_pdf_page
 from .layout import CAPTION_PREFIX, normalized_heading
 from .links import FOOTNOTE_MARKER, resolve_links
@@ -16,7 +19,18 @@ from .prose import (
     CODE_CUE, LIST_MARKER, MONOSPACE, REFERENCE_MARKER, STOP, WORD, Line, Run, append_line, line_spacing,
     normalize_prose, page_rows, read_code_row, row_runs, strip_marker,
 )
-from .regions import attach_captions, build_region, contains_center, read_regions
+from .regions import Region, attach_captions, build_region, contains_center, read_regions
+
+
+CALLOUT_CSS = """
+.callout { display: flex; align-items: flex-start; gap: .65em; margin: 1em 0; break-inside: avoid }
+.callout > figure { flex: 0 0 2.6em; margin: 0 }
+.callout-text { flex: 1; min-width: 0 }
+.callout-text > :first-child { margin-top: 0 }
+.callout-text > :last-child { margin-bottom: 0 }
+"""
+PAGE_LABEL = r"(?:\d{1,4}|[ivxlcdm]{1,8})"
+RUNNING_LABEL = r"(?:[a-z ]*(?:contents|index|preface|introduction)|chapter\s+\d+[. :\w-]*)"
 
 
 @dataclass
@@ -30,6 +44,7 @@ class PreviewSource:
     regions: dict
     metadata: dict
     words: set
+    callout_icons: dict = field(default_factory=dict)
 
 
 def prepare_source(source, poppler_bin, region_file, profile_file):
@@ -46,7 +61,7 @@ def prepare_source(source, poppler_bin, region_file, profile_file):
     return PreviewSource(source, poppler_bin, report, document.findall("page"), fonts, profile, regions, metadata, words)
 
 
-def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_images=False):
+def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_images=False, skip_pages=()):
     layouts = source.report["layout"]["pages"]
     typical = source.report["layout"]["typical_body_font"]
     size = typical["size_pt"] if typical else 11
@@ -60,6 +75,8 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
     blocks = []
     for page in source.pages[start - 1:end]:
         number = int(page.attrib["number"])
+        if number in skip_pages:
+            continue
         if (ocr := recover_page(source, number)) and ocr[0]["status"] in SOURCE_IMAGE_STATES:
             _, recovered = ocr
             if include_ocr_images:
@@ -76,7 +93,7 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
             blocks.extend(recovered)
             continue
         layout = layouts[number - 1]
-        page_regions = source.regions.get(number, ())
+        page_regions = list(source.regions.get(number, ()))
         bands = source.profile.reading_order.get(number)
         flow = ColumnFlow(bands) if bands else None
         exclude = (lambda span: any(contains_center(region.box, span) for region in page_regions)) if page_regions else None
@@ -101,10 +118,34 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
             if opening := visual_chapter_opener(lines, page, size):
                 groups[group] = opening
                 title = opening[0].text
+        callouts = {}
+        if icons := source.callout_icons.get(number):
+            obstacles = [region.box for region in page_regions if not region.unlabelled]
+            icon_flow = ColumnFlow(bands) if flow and not flow.conflicts else None
+            for group, lines in groups.items():
+                local_icons = [box for box in icons if icon_flow is None or icon_flow.position(box) == group]
+                for box, side, start_line, end_line in find_callouts(lines, local_icons, size, obstacles):
+                    region = next((item for item in page_regions if item.unlabelled and same_region(box, item.box, True)), None)
+                    if region is None:
+                        label = f"Callout symbol ({len(callouts) + 1})"
+                        region = Region(box, label, "Callout symbol", unlabelled=True)
+                        page_regions.append(region)
+                        assets[region] = group
+                    key = f"callout-{number}-{len(callouts) + 1}"
+                    callouts[region] = key, side, lines[start_line].flow_top, icons[box]
+                    lines[start_line:end_line] = [
+                        replace(line, callout=key, kind="paragraph" if line.kind == "reference" else line.kind)
+                        for line in lines[start_line:end_line]
+                    ]
         for region in page_regions:
             kind, asset = build_region(region, source.source, page, source.fonts, source.poppler_bin)
             lines = groups.setdefault(assets.get(region, (0, 0)), [])
-            lines.append(Line(number, region.box, region.box[1], (), kind, asset=asset))
+            if region in callouts:
+                key, side, start_top, description = callouts[region]
+                asset.update(callout_side=side, description=description)
+                lines.append(Line(number, region.box, start_top - .01, (), kind, asset=asset, callout=key))
+            else:
+                lines.append(Line(number, region.box, region.box[1], (), kind, asset=asset))
         for _, lines in sorted(groups.items()):
             if page_regions:
                 lines.sort(key=lambda line: line.flow_top)
@@ -188,6 +229,8 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
         text = "".join(run.text for run in runs)
         if not text:
             continue
+        if is_running_label(text, bbox, height):
+            continue
         caption = captions.get(boxes[0])
         marker = LIST_MARKER.match(text)
         footnote = FOOTNOTE_MARKER.match(text)
@@ -259,6 +302,18 @@ def follows_caption(previous, spans, body_bounds=None, *, marker=None):
             and all(span.font and abs(span.font[1] - size) <= 1.25 for span in spans))
 
 
+def is_running_label(text, box, height):
+    if box[3] > height * .075 and box[1] < height * .925:
+        return False
+    text = re.sub(r"\s+", " ", text).strip()
+    if re.fullmatch(PAGE_LABEL, text, re.I):
+        return True
+    # Publishers print a page number on either side of the running title.
+    text = re.sub(r"\s*\|\s*", " ", text)
+    pattern = rf"(?:{RUNNING_LABEL} {PAGE_LABEL}|{PAGE_LABEL} {RUNNING_LABEL})"
+    return re.fullmatch(pattern, text, re.I) is not None
+
+
 def visual_chapter_opener(lines, source_page, size):
     if len(lines) < 2 or not lines[0].text.isdecimal() or lines[1].kind != "heading":
         return None
@@ -324,7 +379,7 @@ def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True):
     previous = None
     for line in lines:
         current = blocks[-1] if blocks else None
-        can_continue = current and (previous is not None or continue_page) and same_block(
+        can_continue = current and current.get("callout") == line.callout and (previous is not None or continue_page) and same_block(
             current, previous, line, spacing, size, body_bounds,
         )
         if can_continue:
@@ -347,6 +402,8 @@ def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True):
             }
             if line.level is not None:
                 block["level"] = line.level
+            if line.callout:
+                block["callout"] = line.callout
             if line.marker:
                 block["marker"] = line.marker
             if line.kind == "code":
@@ -436,7 +493,7 @@ def serialize_preview(preview):
     return {**preview, "blocks": [serialize_block(block) for block in preview["blocks"]]}
 
 
-def render_blocks(blocks, *, image_sources=None, link_target=None):
+def render_blocks(blocks, *, image_sources=None, link_target=None, contents=""):
     epub = image_sources is not None
     if link_target is None:
         link_target = lambda value: value
@@ -458,6 +515,8 @@ def render_blocks(blocks, *, image_sources=None, link_target=None):
         return "".join(contents)
 
     def render_block(block, tag):
+        if block["kind"] == "contents":
+            return contents
         if block["kind"] == "pagebreak":
             number = block["source_regions"][0]["page"]
             marker = f'<span id="{block["id"]}" epub:type="pagebreak" role="doc-pagebreak" aria-label="{number}"></span>'
@@ -490,7 +549,8 @@ def render_blocks(blocks, *, image_sources=None, link_target=None):
                 source = image_sources[block["id"]] if epub else f'data:image/png;base64,{asset["image_base64"]}'
                 picture = f'<img src="{escape(source, quote=True)}" alt="{escape(asset["description"], quote=True)}" />'
                 if asset.get("unlabelled"):
-                    return f'<figure {attributes}>{picture}</figure>'
+                    css_class = ' class="callout-symbol"' if "callout_side" in asset else ""
+                    return f'<figure {attributes}{css_class}>{picture}</figure>'
                 label = f'<figcaption id="{caption_id}">{caption_text}</figcaption>'
                 figure_box = block["source_regions"][0].get("bbox_pt")
                 label_box = caption["source_regions"][0].get("bbox_pt") if caption else None
@@ -513,7 +573,7 @@ def render_blocks(blocks, *, image_sources=None, link_target=None):
             attributes += f' value="{int(block["marker"])}"'
         if tag == "details":
             if epub:
-                return f'<aside {attributes} class="technical-review"><p>Technical material · PDF {pages}</p><pre>{text}</pre></aside>'
+                return f'<aside {attributes} class="technical-review"><p>Layout needs review · PDF {pages}</p><pre>{text}</pre></aside>'
             return f"<details {attributes}><summary>Technical material · PDF {pages}</summary><pre>{text}</pre></details>"
         if block["kind"] == "code":
             return f"<pre {attributes}><code>{text}</code></pre>"
@@ -533,15 +593,28 @@ def render_blocks(blocks, *, image_sources=None, link_target=None):
             return "ol" if block["marker"].isdecimal() else "ul"
         return block["kind"]
 
-    body = []
-    for kind, blocks in groupby(blocks, key=group):
-        if kind in ("ul", "ol"):
-            body.extend([f"<{kind}>", *(render_block(block, "li") for block in blocks), f"</{kind}>"])
-        else:
-            for block in blocks:
-                tag = f'h{block["level"]}' if kind == "heading" else "details" if kind == "review" else "p"
-                body.append(render_block(block, tag))
+    def render_group(items):
+        for kind, group_blocks in groupby(items, key=group):
+            if kind in ("ul", "ol"):
+                yield from (f"<{kind}>", *(render_block(block, "li") for block in group_blocks), f"</{kind}>")
+            else:
+                for block in group_blocks:
+                    tag = f'h{block["level"]}' if kind == "heading" else "details" if kind == "review" else "p"
+                    yield render_block(block, tag)
 
+    body = []
+    for key, items in groupby(blocks, key=lambda block: block.get("callout")):
+        if key is None:
+            body.extend(render_group(items))
+            continue
+        icon, *content = items
+        side = icon.get("asset", {}).get("callout_side")
+        if not side:
+            body.extend(render_group([icon, *content]))
+            continue
+        picture = render_block(icon, "figure")
+        text = '<div class="callout-text">' + "\n".join(render_group(content)) + "</div>"
+        body.append(f'<aside class="callout" id="{key}">' + (picture + text if side == "left" else text + picture) + "</aside>")
     return "\n".join(body)
 
 
@@ -572,6 +645,7 @@ def render_preview(preview):
   details {{ margin: 1rem 0; border-block: 1px solid GrayText; padding: .5rem 0 }}
   summary {{ cursor: pointer }}
   pre {{ overflow: auto; font-size: .8em }}
+  {CALLOUT_CSS}
 </style>
 <main>
 {content}

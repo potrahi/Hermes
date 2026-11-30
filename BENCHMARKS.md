@@ -228,3 +228,10 @@ Caption reconstruction recognizes wraps aligned with either the figure label or 
 Source comparisons found 15 repaired figure captions: 12 in The Data Warehouse Toolkit, two in Building the Data Warehouse, and one in Designing Data-Intensive Applications. Examples include Toolkit Figure 1-3, Inmon Figures 3.25 and 3.32, and DDIA Figure 2-3. Fundamentals of Data Engineering had no caption changes in the comparison. All 24 reference figures passed with and without saved profiles.
 
 The three rebuilt EPUBs contain all 15 complete captions as `figcaption` elements, with the existing images byte-identical. EPUBCheck passed without errors or warnings.
+### Captions above figures, callouts, and book contents
+
+The controlled PDF with a caption above the artwork exercised the raster recovery path after a weak model match. The EPUB presents the caption before the complete figure and keeps the surrounding prose outside the crop. Complementary tests cover native drawing recovery below a caption and a nearby prose boundary.
+
+The complete DDIA and Fundamentals exports recovered 18 and 10 icon callouts respectively. Repeated PDF image data and nearby text geometry identify the pairing. The icon and reflowable text appear side by side. The Fundamentals legend supplies accessible labels for the three symbols. A right-side icon was covered by a layout test. A narrow browser rendering confirmed the left-side icon and wrapping text.
+
+The reader-facing contents in the four books now use verified chapter links. The printed contents for Inmon had no PDF bookmarks. All 12 links there were matched to actual chapter openers using the printed chapter number and source geometry. The original contents pages remain accessible in order from a link in each book. Running page labels are omitted from reflowed text when their text and placement identify them. Unresolved layout blocks remain in the book and the review report. Device rendering in Apple Books is pending.

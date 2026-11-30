@@ -35,6 +35,10 @@ def read_sections(archive, crops, reference_pages):
                 image = element.find("{*}img")
                 if image is None or f'EPUB/{image.get("src")}' not in names:
                     raise ValueError(f"Missing figure asset for {identifier}.")
+                if element.get("class") == "callout-symbol":
+                    if identifier in crops:
+                        figure_ids.add(identifier)
+                    continue
                 if identifier not in crops:
                     raise ValueError(f"Figure {identifier} is absent from the automatic crop report.")
                 figure_ids.add(identifier)

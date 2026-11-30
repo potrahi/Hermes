@@ -2,11 +2,12 @@ import io
 import logging
 import math
 import os
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 
+from .callouts import legend_label
 from .crop_boundaries import local_ink_bounds, refine_scan_candidates
 from .figure_discovery import area, document_geometry, envelope, figure_candidates, near, plausible_figure, same_region
 from .inspection import render_pdf_page
@@ -727,14 +728,34 @@ def add_automatic_crops(prepared, detector, progress):
     layouts = [layout for layout in report["layout"]["pages"] if layout["page"] != 1]
     progress("Reading PDF image and drawing geometry", 7)
     native_errors = []
+    icons_by_page = {}
     try:
         native, native_errors = document_geometry(
             prepared.source, [(layout["page"], report["pages"][layout["page"] - 1]) for layout in layouts],
+            icons_by_page=icons_by_page,
         )
     except (ImportError, OSError, ValueError, RuntimeError) as failure:
         native = {}
         native_errors = [{"message": str(failure)[:1000]}]
         LOGGER.warning("Figure discovery is using visual evidence only: %s", failure)
+
+    occurrences = defaultdict(set)
+    for page, icons in icons_by_page.items():
+        for digest, _ in icons:
+            occurrences[digest].add(page)
+    labels = defaultdict(set)
+    body_font = report["layout"].get("typical_body_font")
+    size = body_font["size_pt"] if body_font else 11
+    for page, icons in icons_by_page.items():
+        spans = list(read_spans(prepared.pages[page - 1], prepared.fonts))
+        for digest, box in icons:
+            if label := legend_label(spans, box, size):
+                labels[digest].add(label)
+    descriptions = {digest: next(iter(values)) for digest, values in labels.items() if len(values) == 1}
+    prepared.callout_icons = {
+        page: {box: descriptions.get(digest, "Callout symbol") for digest, box in icons if len(occurrences[digest]) >= 2}
+        for page, icons in icons_by_page.items()
+    }
 
     targets = []
     for layout in layouts:

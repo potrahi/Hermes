@@ -1,14 +1,37 @@
 import unittest
 from xml.etree.ElementTree import Element, SubElement, fromstring
 
+from hermes.callouts import find_callouts
 from hermes.layout import Span, profile_layout, read_spans
 from hermes.links import resolve_links
-from hermes.preview import assemble_blocks, classify_rows, follows_caption, render_blocks
+from hermes.preview import assemble_blocks, classify_rows, follows_caption, is_running_label, render_blocks
 from hermes.prose import Line, Run, page_rows
 from hermes.regions import attach_captions
 
 
 class ProseRegressionTests(unittest.TestCase):
+    def test_recurring_symbols_pair_with_a_text_lane_on_either_side(self):
+        def paragraph(top, left, right, text):
+            return Line(2, (left, top, right, top + 10), top, (Run(text),), "paragraph")
+
+        lines = [
+            paragraph(90, 110, 380, "First note."),
+            paragraph(102, 110, 350, "Continuation."),
+            paragraph(126, 60, 400, "The chapter continues here."),
+            paragraph(180, 60, 335, "Note on the other side."),
+            paragraph(192, 60, 250, "Another short line."),
+            paragraph(203, 60, 400, "Back to full-width text."),
+        ]
+        left, right = (62, 91, 98, 120), (349, 181, 384, 218)
+        self.assertEqual(list(find_callouts(lines, [left, right], 11, [])),
+                         [(left, "left", 0, 2), (right, "right", 3, 5)])
+
+    def test_running_labels_are_discarded_only_at_the_page_edges(self):
+        self.assertTrue(is_running_label("xiv | Preface", (70, 620, 172, 634), 660))
+        self.assertTrue(is_running_label("xii", (430, 18, 460, 28), 660))
+        self.assertFalse(is_running_label("xiv | Preface", (70, 320, 172, 334), 660))
+        self.assertFalse(is_running_label("Contents", (70, 18, 250, 28), 660))
+
     def test_figure_caption_wraps_are_rendered_with_the_figure(self):
         root = Element("pdf2xml")
         page = SubElement(root, "page", number="2", width="500", height="660")
