@@ -1,12 +1,54 @@
 import unittest
 from xml.etree.ElementTree import Element, SubElement
 
-from hermes.layout import profile_layout
-from hermes.preview import assemble_blocks
-from hermes.prose import Line, Run
+from hermes.layout import Span, profile_layout, read_spans
+from hermes.links import resolve_links
+from hermes.preview import assemble_blocks, classify_rows, follows_caption
+from hermes.prose import Line, Run, page_rows
 
 
 class ProseRegressionTests(unittest.TestCase):
+    def test_nearby_technical_columns_are_not_caption_continuations(self):
+        font = ("Sans", 9)
+        caption = Line(1, (70, 100, 280, 109), 100, (Run("Figure 2.28 Data grouped by"),), "caption",
+                       font=font, caption_body_left=124)
+        first = Span("Column one", 124, 112, 45, 9, font)
+        second = Span("Column two", 190, 112, 45, 9, font)
+        self.assertFalse(follows_caption(caption, [first, second]))
+        self.assertFalse(follows_caption(caption, [Span("New section", 124, 120, 55, 9, font)]))
+
+    def test_small_caption_continuations_keep_text_styles_and_links(self):
+        page = Element("page", number="1", width="500", height="660")
+        fonts = {"0": ("Serif", 11), "1": ("Sans-Bold", 9), "2": ("Sans", 9)}
+        for font, x, y, width, value in (
+            ("1", 70, 100, 42, "Figure 2.28"), ("2", 124, 100, 135, "Data are grouped by"),
+            ("2", 124, 112, 130, "subject area in the"), ("2", 124, 124, 74, "example."),
+            ("2", 124, 136, 120, "A separate technical note."),
+            ("0", 70, 155, 215, "The next paragraph remains separate."),
+        ):
+            element = SubElement(page, "text", left=str(x), top=str(y), width=str(width), height="9", font=font)
+            if value == "example.":
+                link = SubElement(element, "a", href="https://example.com/spec")
+                SubElement(link, "i").text = value
+            else:
+                element.text = value
+
+        caption = next(read_spans(page, fonts))
+        layout = {"heading_candidates": [], "caption_candidates": [{**caption.evidence(), "possible_inline_reference": False}],
+                  "margin_candidates": [], "body_horizontal_bounds_pt": [70, 430]}
+        rows = page_rows(page, fonts, layout, 11)[(0, 0)]
+        lines = classify_rows(rows, 1, 660, layout, {"family": "Serif", "size_pt": 11}, 11, 0, None)
+        blocks = []
+        assemble_blocks(blocks, lines, layout, 11, set())
+        links = resolve_links(blocks)
+        self.assertEqual([block["kind"] for block in blocks], ["caption", "review", "paragraph"])
+        self.assertEqual("".join(run.text for run in blocks[0]["runs"]),
+                         "Figure 2.28 Data are grouped by subject area in the example.")
+        self.assertEqual(blocks[0]["source_regions"][0]["bbox_pt"], [70, 100, 259, 133])
+        self.assertEqual(blocks[0]["runs"][-1].styles, ("em",))
+        self.assertEqual(blocks[0]["runs"][-1].href, "https://example.com/spec")
+        self.assertEqual(links["external"], 1)
+
     def test_repeated_reference_fragments_are_kept_as_body_text(self):
         root = Element("pdf2xml")
         fonts = {"0": ("Serif", 11), "1": ("Sans", 9)}

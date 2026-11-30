@@ -8,7 +8,7 @@ from xml.etree.ElementTree import Element
 from .columns import ColumnFlow
 from .equations import equation_report, render_mathml
 from .inspection import inspect_document, render_pdf_page
-from .layout import normalized_heading
+from .layout import CAPTION_PREFIX, normalized_heading
 from .links import FOOTNOTE_MARKER, resolve_links
 from .ocr import SOURCE_IMAGE_STATES, recover_page
 from .profiles import BookProfile, apply_headings, load_profile, review_report
@@ -159,7 +159,9 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
         tuple(item["bbox_pt"]) for item in layout["caption_candidates"]
         if not item["possible_inline_reference"]
     }
+    caption_line = None
     for row in rows:
+        previous_caption, caption_line = caption_line, None
         spans = [fragment.span for fragment in row]
         boxes = [tuple(span.evidence()["bbox_pt"]) for span in spans]
         bbox = (
@@ -191,8 +193,16 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
         footnote = FOOTNOTE_MARKER.match(text)
         code = read_code_row(row)
         if caption:
-            yield Line(number, bbox, flow_top, runs, "caption", font=spans[-1].font,
-                       caption_body_left=spans[1].left if len(spans) > 1 else None)
+            prefix = CAPTION_PREFIX.fullmatch(spans[0].text)
+            start = 1 if prefix and len(spans) > 1 else 0
+            caption_line = Line(number, bbox, flow_top, runs, "caption", font=spans[start].font,
+                                caption_body_left=spans[start].left)
+            yield caption_line
+        elif follows_caption(previous_caption, spans) and not (code or marker or footnote or REFERENCE_MARKER.match(text)):
+            # A small caption font also occurs in tables and technical notes.
+            caption_line = Line(number, bbox, flow_top, runs, "paragraph", font=spans[0].font,
+                                flow_left=flow_left, caption_body_left=previous_caption.caption_body_left)
+            yield caption_line
         elif code:
             yield Line(number, bbox, flow_top, (Run(code[0]),), "code", code_pitch=code[1])
         elif footnote and flow_top >= height * 0.55 and all(
@@ -210,6 +220,17 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
             yield Line(number, bbox, flow_top, runs, "heading", level=3)
         else:
             yield Line(number, bbox, flow_top, runs, "paragraph", flow_left=flow_left, font=spans[0].font)
+
+
+def follows_caption(previous, spans):
+    if previous is None or not previous.font or STOP.search(previous.text) or CAPTION_PREFIX.match(spans[0].text):
+        return False
+    family, size = previous.font
+    offset = spans[0].top - previous.bbox[1]
+    return (not MONOSPACE.search(family) and all(span.font == previous.font for span in spans)
+            and 0.65 * size <= offset <= 1.5 * size
+            and abs(spans[0].left - previous.caption_body_left) <= size * 0.25
+            and all(right.left - left.left - left.width <= size for left, right in zip(spans, spans[1:])))
 
 
 def visual_chapter_opener(lines, source_page, size):
@@ -334,6 +355,8 @@ def same_block(block, previous, line, spacing, size, body_bounds):
         return line.kind == "review" and gap <= size * 2.3
     if kind == "caption":
         left = previous.caption_body_left if previous.caption_body_left is not None else previous.bbox[0]
+        if line.kind == "paragraph" and line.caption_body_left is not None and line.caption_body_left == left:
+            return True
         return (line.kind == "paragraph" and line.font == previous.font and 0 < gap <= spacing * 1.18
                 and abs(line.bbox[0] - left) < size and not STOP.search(previous.text))
     if kind == "reference":
