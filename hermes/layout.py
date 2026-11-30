@@ -7,6 +7,7 @@ from statistics import median
 
 CHAPTER_PREFIX = re.compile(r"^(?:chapter\s+\d+\b|\d+(?=\s+[^\W\d_]))\s*[.:-]?\s*", re.I)
 CAPTION_PREFIX = re.compile(r"^(figure|table|example)\s+((?:\d+|[ivxlcdm]+|[a-z])[.\-–]\d+)(?:\s*[.:]|$)", re.I)
+PDF_DESTINATION = re.compile(r"(?:[^/\\:?#]+\.html)?#([1-9]\d*)", re.I)
 PAGE_NUMBER = re.compile(r"^(\d+)(?:\s*\|.*)?$|\|\s*(\d+)$")
 MIN_REPEATED_PAGES = 3
 EDGE_FRACTION = 0.14
@@ -21,6 +22,7 @@ class Span:
     width: float
     height: float
     font: tuple[str, float] | None
+    linked_page: int | None = None
 
     def evidence(self):
         return {
@@ -41,11 +43,16 @@ def read_spans(page, fonts):
 
 
 def source_span(element, fonts, content):
+    anchor = element.find(".//a") if CAPTION_PREFIX.fullmatch(content) else None
+    target = None
+    if anchor is not None and " ".join("".join(anchor.itertext()).split()) == content:
+        target = PDF_DESTINATION.fullmatch(anchor.get("href", "").strip())
     return Span(
         content,
         float(element.attrib["left"]), float(element.attrib["top"]),
         float(element.attrib["width"]), float(element.attrib["height"]),
         fonts.get(element.get("font")),
+        int(target[1]) if target else None,
     )
 
 
@@ -190,7 +197,9 @@ def profile_layout(document, fonts, bookmarks):
             if match:
                 entry = {
                     **span.evidence(), "type": match[1].lower(), "label": match[2],
-                    "possible_inline_reference": span.font == typical_font,
+                    "possible_inline_reference": span.font == typical_font or (
+                        match[1].lower() == "figure" and span.linked_page not in (None, number)
+                    ),
                 }
                 if match.end() == len(span.text) and span.font:
                     nearby = [

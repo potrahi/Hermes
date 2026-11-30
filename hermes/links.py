@@ -3,10 +3,9 @@ from collections import defaultdict
 from dataclasses import replace
 from urllib.parse import urlsplit
 
-from .layout import normalized_heading
+from .layout import PDF_DESTINATION, normalized_heading
 
 
-PDF_DESTINATION = re.compile(r"(?:[^/\\:?#]+\.html)?#([1-9]\d*)", re.I)
 FOOTNOTE_MARKER = re.compile(r"^([ivxlcdm]{1,5}|\d{1,3})\.\s+", re.I)
 CHAPTER_LABEL = re.compile(r"^(?:chapter )?(\d+)(?=\s|$)")
 PAGE_REFERENCE = re.compile(

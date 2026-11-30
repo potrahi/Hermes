@@ -8,6 +8,28 @@ from hermes.prose import Line, Run, page_rows
 
 
 class ProseRegressionTests(unittest.TestCase):
+    def test_cross_page_figure_links_are_inline_references(self):
+        root = Element("pdf2xml")
+        page = SubElement(root, "page", number="2", width="500", height="660")
+        fonts = {"0": ("Serif", 11), "1": ("Sans", 9)}
+        body = SubElement(page, "text", left="65", top="70", width="350", height="11", font="0")
+        body.text = "A long paragraph that establishes the body font for this test."
+        for top, label, target in (
+            ("150", "Figure 1-1", "book.html#1"),
+            ("250", "Figure 1-2", "book.html#2"),
+            ("350", "Figure 1-3", "https://example.com/book.html#1"),
+            ("450", "Figure 1-4. A full caption.", "book.html#1"),
+        ):
+            text = SubElement(page, "text", left="70", top=top, width="150", height="9", font="1")
+            anchor = SubElement(text, "a", href=target)
+            SubElement(anchor, "i").text = label
+
+        [layout] = profile_layout(root, fonts, [])["pages"]
+        self.assertEqual(
+            [(entry["label"], entry["possible_inline_reference"]) for entry in layout["caption_candidates"]],
+            [("1-1", True), ("1-2", False), ("1-3", False), ("1-4", False)],
+        )
+
     def test_nearby_technical_columns_are_not_caption_continuations(self):
         font = ("Sans", 9)
         caption = Line(1, (70, 100, 280, 109), 100, (Run("Figure 2.28 Data grouped by"),), "caption",
