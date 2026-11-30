@@ -114,6 +114,37 @@ class CropDetectionTests(unittest.TestCase):
         self.assertEqual(source.regions[2][0].box, (59, 78, 312, 228))
 
     @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False)}, []))
+    def test_table_candidate_requires_a_figure_caption_and_visual_agreement(self, geometry):
+        table = Detection((62, 82, 308, 222), .64, label="table")
+        image = Detection((61, 80, 310, 224), .54)
+        table_caption = {**CAPTION, "type": "table", "text": "Table 1-2. Sales.",
+                         "label": "1-2", "bbox_pt": [60, 67, 220, 79]}
+        for name, captions, focused, prose, expected in (
+            ("confirmed figure", [CAPTION], [image], [], True),
+            ("printed table caption", [table_caption, CAPTION], [image], [], False),
+            ("no figure caption", [table_caption], [image], [], False),
+            ("no agreement", [CAPTION], [Detection((61, 165, 310, 224), .54)], [], False),
+            ("table twice", [CAPTION], [table], [], False),
+            ("intervening prose", [CAPTION], [image], [(65, 227, 315, 229)], False),
+        ):
+            with self.subTest(name=name), patch("hermes.crop_detection.protected_prose", return_value=prose):
+                detector = Mock()
+                detector.detect.return_value = [table]
+                detector.detect_region.return_value = focused
+                source = SimpleNamespace(
+                    source=Path("book.pdf"), poppler_bin=None, regions={}, profile=BookProfile(), fonts={},
+                    pages=[None, fromstring('<page number="2" />')],
+                    report={"pages": [PAGE, PAGE], "layout": {"pages": [{"page": 2, "caption_candidates": captions}]}},
+                )
+                add_automatic_crops(source, detector, Mock())
+                self.assertEqual(bool(source.regions), expected)
+                if expected:
+                    [item] = source.report["automatic_crops"]["items"]
+                    self.assertEqual(item["boundary_sources"], ("layout_table", "focused_model"))
+                    self.assertEqual(item["status"], "applied")
+                    self.assertEqual(source.regions[2][0].box, (60, 80, 310, 224))
+
+    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False)}, []))
     def test_missing_model_files_leave_caption_available_for_source_fallback(self, geometry):
         source = SimpleNamespace(
             source=Path("book.pdf"), poppler_bin=None, regions={}, profile=BookProfile(), fonts={},

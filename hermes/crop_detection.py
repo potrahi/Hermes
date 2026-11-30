@@ -28,10 +28,13 @@ class Detection:
     box: tuple[float, float, float, float]
     score: float
     sources: tuple[str, ...] = ()
+    label: str = "image"
 
     @property
     def confirmed_boundary(self):
-        return "pdf_image" in self.sources and ("pdf_drawing" in self.sources or self.score >= 0.60)
+        return ("layout_table" in self.sources and "focused_model" in self.sources) or (
+            "pdf_image" in self.sources and ("pdf_drawing" in self.sources or self.score >= 0.60)
+        )
 
 
 def configured_crop_model(directory):
@@ -79,8 +82,9 @@ class CropDetector:
             scale = ((bounds[2] - bounds[0]) / width, (bounds[3] - bounds[1]) / height)
             return [
                 Detection(tuple(round(bounds[index % 2] + float(value) * scale[index % 2], 2)
-                                for index, value in enumerate(item["coordinate"])), float(item["score"]))
-                for item in result["boxes"] if item["label"].lower() in IMAGE_LABELS
+                                for index, value in enumerate(item["coordinate"])), float(item["score"]),
+                          label=item["label"].lower())
+                for item in result["boxes"] if item["label"].lower() in IMAGE_LABELS | {"table"}
             ]
         except Exception as error:
             raise ValueError(f"{MODEL_NAME} could not process PDF page {page}: {error}") from error
@@ -145,6 +149,8 @@ def rank_crops(detections, caption, geometry, caption_boxes, bands):
     caption_column = column_at(bounds, bands)
     candidates = []
     for detection in detections:
+        if detection.label == "table":
+            continue
         x1, y1, x2, y2 = detection.box
         if not math.isfinite(detection.score) or not (
             0 <= x1 < x2 <= geometry["width_pt"] and 0 <= y1 < y2 <= geometry["height_pt"]
@@ -297,7 +303,29 @@ def retry_window(match, caption, geometry, caption_boxes, bands):
     return window if window[2] - window[0] >= 45 and window[3] - window[1] >= 40 else None
 
 
-def retry_crop(detector, prepared, page, label, match, reason, context):
+def recover_table_figure(tables, focused, label, captions, geometry, caption_boxes, table_captions, bands, prose):
+    candidates = [
+        Detection(table.box, table.score, ("layout_table", "focused_model"))
+        for table in tables if table.score >= 0.60
+        and any(image.score >= 0.50 and similar_boxes(table.box, image.box) for image in focused)
+    ]
+    if not candidates:
+        return None
+    candidate, _ = assign_crops(candidates, captions, geometry, caption_boxes, bands)[label]
+    if not candidate:
+        return None
+    bounds = caption_box(dict(captions)[label])
+    box = candidate.box
+    gap = caption_distance(box, bounds)
+    if gap > 24 or any(caption_distance(box, other) <= gap for other in table_captions):
+        return None
+    corridor = (box[0], min(box[3], bounds[3]), box[2], max(box[1], bounds[1]))
+    if gap > 0 and any(intersects(corridor, line) for line in prose):
+        return None
+    return candidate
+
+
+def retry_crop(detector, prepared, page, label, match, reason, context, tables, table_captions):
     captions, geometry, caption_boxes, bands, spans, prose, images = context
     caption = dict(captions)[label]
     window = retry_window(match, caption, geometry, caption_boxes, bands)
@@ -313,18 +341,30 @@ def retry_crop(detector, prepared, page, label, match, reason, context):
     detections = [
         Detection(item.box, item.score, ("focused_model",))
         for item in detections
-        if item.box[0] >= window[0] + 1.5 and item.box[1] >= window[1] + 1.5
+        if item.label in IMAGE_LABELS
+        and item.box[0] >= window[0] + 1.5 and item.box[1] >= window[1] + 1.5
         and item.box[2] <= window[2] - 1.5 and item.box[3] <= window[3] - 1.5
     ]
     updated, issue = assign_crops(detections, captions, geometry, caption_boxes, bands)[label]
+    region_boxes = [region.box for region in prepared.regions.get(page, ())]
     if updated:
-        region_boxes = [region.box for region in prepared.regions.get(page, ())]
         issue = crop_problem(updated, region_boxes, spans, prose, images)
         if not issue and match and reason not in ("crosses_extracted_text", "overlaps_body_prose"):
             if not same_region(match.box, updated.box, True) or area(updated.box) < area(match.box) * .85:
                 issue = "retry_changed_subject"
         if not issue:
             return updated, {**attempt, "status": "applied"}
+    # Corroboration can rescue a weak detection, but should not break ties
+    # between captions or override a failed geometry check.
+    if issue not in ("low_confidence", "no_matching_detection") or reason in ("ambiguous_detection", "shared_detection"):
+        return None, {**attempt, "reason": issue}
+    recovered = recover_table_figure(tables, detections, label, captions, geometry, caption_boxes,
+                                     table_captions, bands, prose)
+    if recovered and (match is None or similar_boxes(match.box, recovered.box)):
+        table_issue = crop_problem(recovered, region_boxes, spans, prose, images)
+        if not table_issue:
+            return recovered, {**attempt, "status": "applied"}
+        return None, {**attempt, "reason": table_issue}
     return None, {**attempt, "reason": issue}
 
 
@@ -414,6 +454,8 @@ def add_automatic_crops(prepared, detector, progress):
             except (OSError, ValueError) as failure:
                 error = str(failure)[:1000]
                 LOGGER.warning("Visual figure detection stopped: %s", error)
+        tables = [item for item in detections if item.label == "table"]
+        detections = [item for item in detections if item.label in IMAGE_LABELS]
         page_candidates = figure_candidates(images, drawings, detections, geometry)
         if "scan_or_graphic_page" in signals and not images and any(
             candidate["sources"] == ["layout_model"] for candidate in page_candidates
@@ -457,9 +499,12 @@ def add_automatic_crops(prepared, detector, progress):
             outcomes.append(result)
         if error is None:
             context = captions, geometry, caption_boxes, bands, spans, prose, images
+            table_captions = [caption_box(entry) for entry in layout["caption_candidates"]
+                              if entry["type"] == "table" and not entry["possible_inline_reference"]]
             for caption, match, result in pending:
                 label = result["caption"]
-                refined, attempt = retry_crop(detector, prepared, page, label, match, result["reason"], context)
+                refined, attempt = retry_crop(detector, prepared, page, label, match, result["reason"], context,
+                                              tables, table_captions)
                 result["retry"] = attempt
                 if refined:
                     record_crop(result, refined, caption_description(label, caption))

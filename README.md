@@ -187,6 +187,8 @@ Hermes assigns images to captions one-to-one on each page, using distance, horiz
 
 Before inserting a captioned figure, Hermes checks for clipping against embedded image bounds, overlapping prose, and duplicate crops. If the first match cannot be confirmed, Hermes reruns the detector once on a higher-resolution window around the figure or caption. It adds the crop only if the new match passes the same checks. For unresolved captions, the EPUB links to the original PDF page and the review report records both attempts under `automatic_crops.items`.
 
+A full-page detection classified as a table can support a figure crop when the focused pass detects an image at the same bounds and a nearby printed figure caption matches. Hermes checks for a closer table caption, competing figure matches, and intervening body prose before applying this fallback.
+
 When the configured model cannot load or process a page, Hermes finishes preparing the EPUB with saved corrections and source-page links for illustrations it cannot crop safely. The browser keeps the download available and shows the model warning and diagnostic log. Full CLI exports print the warning to standard error. Use `--review-output` to save the figure decisions and the model error with a CLI export.
 
 Open a conversion and select **Review crops → Suggest crop** to preview a proposed rectangle for a figure with a detected caption. Adjust the rectangle or description and click **Save and rebuild EPUB** to store a reviewed correction. The crop editor also lists automatically inserted uncaptioned images for manual corrections.
