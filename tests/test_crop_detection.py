@@ -22,6 +22,26 @@ PAGE = {"width_pt": 400, "height_pt": 600}
 
 
 class CropDetectionTests(unittest.TestCase):
+    def test_native_artwork_below_a_caption_stops_at_body_text(self):
+        caption = {**CAPTION, "bbox_pt": [60, 70, 320, 84]}
+        shapes = [(62, 90, 315, 130), (64, 150, 313, 185), (60, 239, 315, 284)]
+        context = ([], PAGE, [caption["bbox_pt"]], (), [], [(60, 196, 320, 211)], [])
+        result = search_pdf_objects(caption, shapes, context, [], below=True)
+        self.assertEqual(result.box, (60, 88, 317, 187))
+        blocked = ([], PAGE, [caption["bbox_pt"]], (), [], [(60, 85, 320, 89)], [])
+        self.assertIsNone(search_pdf_objects(caption, shapes, blocked, [], below=True))
+
+    @patch("hermes.crop_detection.render_crop_png", return_value=b"raster")
+    @patch("hermes.crop_detection.local_ink_bounds", return_value=(65, 96, 310, 181))
+    def test_raster_recovery_uses_the_space_below_a_top_caption(self, ink, render):
+        caption = {**CAPTION, "bbox_pt": [60, 70, 320, 84]}
+        match = Detection((62, 93, 315, 183), .63)
+        context = ([], PAGE, [caption["bbox_pt"]], (), [], [(60, 196, 320, 211)], [])
+        prepared = SimpleNamespace(source=Path("book.pdf"), poppler_bin=None)
+        crop = recover_visible_figure(prepared, 2, match, caption, context, [], [])
+        self.assertEqual(crop.box, (63, 94, 312, 183))
+        render.assert_called_once_with(prepared.source, 2, (26, 86, 357, 194), None, scale=3)
+
     def test_page_assignment_separates_stacked_figures_and_leaves_ties_unmatched(self):
         second = {**CAPTION, "bbox_pt": [60, 450, 320, 464]}
         captions = [("Figure 1-1", CAPTION), ("Figure 1-2", second)]

@@ -436,16 +436,21 @@ def recover_drawing_crop(match, caption, drawings, context, obstacles):
     return best if all(similar_boxes(best.box, candidate.box) for candidate in candidates) else None
 
 
-def search_pdf_objects(caption, drawings, context, obstacles):
+def search_pdf_objects(caption, drawings, context, obstacles, *, below=False):
     _, geometry, caption_boxes, bands, spans, prose, images = context
     bounds = caption_box(caption)
     column = column_at(bounds, bands)
     if bands and column is None:
         return None
     separators = [box for box in (*caption_boxes, *prose, *obstacles) if column_at(box, bands) == column]
-    top = max((box[3] for box in separators if box[3] <= bounds[1]), default=0)
+    if below:
+        top = bounds[3]
+        bottom = min((box[1] for box in separators if box[1] >= top), default=geometry["height_pt"])
+    else:
+        bottom = bounds[1]
+        top = max((box[3] for box in separators if box[3] <= bottom), default=0)
     available = [(tuple(box), kind) for boxes, kind in ((images, "pdf_image"), (drawings, "pdf_drawing"))
-                 for box in boxes if top <= box[1] < box[3] <= bounds[1] and column_at(box, bands) == column]
+                 for box in boxes if top <= box[1] < box[3] <= bottom and column_at(box, bands) == column]
     seeds = [entry for entry in available if caption_distance(entry[0], bounds) <= 20]
     if not seeds:
         return None
@@ -464,12 +469,13 @@ def search_pdf_objects(caption, drawings, context, obstacles):
     # only inside the caption's search band and away from body prose.
     near_box = expand_box(box, geometry, 14)
     for span in spans:
-        if (span[1] >= top and span[3] <= bounds[1] and panel_inside(span, near_box)
+        if (span[1] >= top and span[3] <= bottom and panel_inside(span, near_box)
                 and not any(intersects(span, other) for other in separators)):
             box = envelope(box, span)
     sources = ("caption_pdf_objects", *sorted({kind for _, kind in chosen}))
     candidate = padded_crop(Detection(box, 0, sources), geometry, [*caption_boxes, *prose])
-    if (candidate.box[1] < top or any(intersects(candidate.box, other) for other in caption_boxes)
+    if ((candidate.box[3] > bottom if below else candidate.box[1] < top)
+            or any(intersects(candidate.box, other) for other in caption_boxes)
             or crop_problem(candidate, obstacles, spans, prose, images)):
         return None
     return candidate
@@ -513,10 +519,11 @@ def search_typeset_figure(caption, text, body_font, context, obstacles):
 
 
 def recover_visible_figure(prepared, page, match, caption, context, obstacles, margins):
-    """Confirm a candidate's extent in the artwork immediately above its caption."""
+    """Confirm a candidate's extent on the same side of its caption."""
     _, geometry, caption_boxes, bands, spans, prose, images = context
     bounds = caption_box(caption)
-    if match.box[3] > bounds[1]:
+    below = match.box[1] >= bounds[3]
+    if not below and match.box[3] > bounds[1]:
         return None
     width, height = geometry["width_pt"], geometry["height_pt"]
     column = column_at(bounds, bands)
@@ -530,12 +537,21 @@ def recover_visible_figure(prepared, page, match, caption, context, obstacles, m
         band, side = column
         left, right = bands[band].gutter
         x1, x2 = (x1, min(x2, left)) if side == 0 else (max(x1, right), x2)
-    top = max(height * .055, match.box[1] - 42)
-    preceding_margins = [box for box in margins if box[3] <= match.box[1]]
-    for other in [*caption_boxes, *prose, *obstacles, *preceding_margins]:
-        if top < other[3] <= bounds[1] and horizontal_overlap((x1, 0, x2, 0), other) > 0:
-            top = other[3] + 2
-    bottom = bounds[1] - 2
+    lane = (x1, 0, x2, 0)
+    if below:
+        top = bounds[3] + 2
+        bottom = min(height * .945, match.box[3] + 42)
+        following_margins = [box for box in margins if box[1] >= match.box[3]]
+        for other in [*caption_boxes, *prose, *obstacles, *following_margins]:
+            if bounds[3] <= other[1] < bottom and horizontal_overlap(lane, other) > 0:
+                bottom = other[1] - 2
+    else:
+        top = max(height * .055, match.box[1] - 42)
+        preceding_margins = [box for box in margins if box[3] <= match.box[1]]
+        for other in [*caption_boxes, *prose, *obstacles, *preceding_margins]:
+            if top < other[3] <= bounds[1] and horizontal_overlap(lane, other) > 0:
+                top = other[3] + 2
+        bottom = bounds[1] - 2
     window = (x1, top, x2, bottom)
     if x2 - x1 < 45 or bottom - top < 35:
         return None
@@ -568,14 +584,17 @@ def recover_visible_figure(prepared, page, match, caption, context, obstacles, m
     return candidate
 
 
-def retry_window(match, caption, geometry, caption_boxes, bands):
+def retry_window(match, caption, geometry, caption_boxes, bands, *, below=False):
     width, height = geometry["width_pt"], geometry["height_pt"]
     bounds = caption_box(caption)
     if match:
         window = expand_box(match.box, geometry, 24)
     else:
-        window = (max(0, min(bounds[0] - 24, width * .12)), max(0, bounds[1] - min(300, height * .5)),
-                  min(width, max(bounds[2] + 24, width * .88)), bounds[1])
+        distance = min(300, height * .5)
+        top, bottom = ((bounds[3], min(height, bounds[3] + distance)) if below
+                       else (max(0, bounds[1] - distance), bounds[1]))
+        window = (max(0, min(bounds[0] - 24, width * .12)), top,
+                  min(width, max(bounds[2] + 24, width * .88)), bottom)
     x1, y1, x2, y2 = window
     lane = column_at(bounds, bands)
     if lane is not None:
@@ -583,7 +602,9 @@ def retry_window(match, caption, geometry, caption_boxes, bands):
         left, right = bands[band].gutter
         x1, x2 = (x1, min(x2, left)) if side == 0 else (max(x1, right), x2)
     neighbours = [box for box in caption_boxes if horizontal_overlap((x1, y1, x2, y2), box) > 0]
-    if match is None or match.box[3] <= bounds[1]:
+    if below:
+        y2 = min([y2, *(box[1] for box in neighbours if y1 <= box[1] < y2)])
+    elif match is None or match.box[3] <= bounds[1]:
         y2 = min(y2, bounds[1])
         anchor = match.box[1] if match else y2
         y1 = max([y1, *(box[3] for box in neighbours if y1 < box[3] <= anchor)])
@@ -616,10 +637,11 @@ def recover_table_figure(tables, focused, label, captions, geometry, caption_box
     return candidate
 
 
-def retry_crop(detector, prepared, page, label, match, reason, context, tables, table_captions, repair):
+def retry_crop(detector, prepared, page, label, match, reason, context, tables, table_captions, repair, *, below=False):
     captions, geometry, caption_boxes, bands, spans, prose, images = context
     caption = dict(captions)[label]
-    window = retry_window(match, caption, geometry, caption_boxes, bands)
+    window = retry_window(match, caption, geometry, [*caption_boxes, *prose] if below else caption_boxes,
+                          bands, below=below)
     if not window:
         return None, {"initial_reason": reason, "reason": "no_retry_window"}
     attempt = {"initial_reason": reason, "window_pt": window}
@@ -641,6 +663,8 @@ def retry_crop(detector, prepared, page, label, match, reason, context, tables, 
     if updated:
         updated = repair(updated)
         issue = crop_problem(updated, region_boxes, spans, prose, images)
+        if below and caption_distance(updated.box, caption_box(caption)) > 24:
+            issue = "too_far_from_caption"
         if not issue and match and reason not in ("crosses_extracted_text", "overlaps_body_prose"):
             if not same_region(match.box, updated.box, True) or area(updated.box) < area(match.box) * .85:
                 issue = "retry_changed_subject"
@@ -819,7 +843,8 @@ def add_automatic_crops(prepared, detector, progress):
                     obstacles.extend(other.box for name, _, other, _ in proposals if name != label and other)
                     if match and result["reason"] in ("low_confidence", "crosses_extracted_text"):
                         refined = recover_drawing_crop(match, caption, drawings, context, obstacles)
-                    if refined is None:
+                    below_caption = match is not None and match.box[1] >= caption_box(caption)[3]
+                    if refined is None and not below_caption:
                         refined = search_pdf_objects(caption, drawings, context, obstacles)
                     margins = [row["bbox_pt"] for row in layout.get("margin_candidates", ())]
                     if refined is None and result["reason"] == "no_matching_detection":
@@ -834,6 +859,15 @@ def add_automatic_crops(prepared, detector, progress):
                             refined = typeset
                     if refined is None and match and result["reason"] in ("low_confidence", "crosses_extracted_text"):
                         refined = recover_visible_figure(prepared, page, match, caption, raster_context, obstacles, margins)
+                    if refined is None and (below_caption or result["reason"] == "no_matching_detection"):
+                        refined = search_pdf_objects(caption, drawings, raster_context, obstacles, below=True)
+                        if refined is None and match is None:
+                            refined, below_attempt = retry_crop(
+                                detector, prepared, page, label, None, result["reason"], raster_context,
+                                tables, table_captions, repair, below=True,
+                            )
+                            if refined:
+                                result["retry"] = below_attempt
                 if refined:
                     record_crop(result, refined, caption_description(label, caption))
                     result.pop("reason")
