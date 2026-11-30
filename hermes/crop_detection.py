@@ -32,7 +32,7 @@ class Detection:
 
     @property
     def confirmed_boundary(self):
-        return bool({"panel_group", "internal_label"}.intersection(self.sources)) or (
+        return bool({"panel_group", "internal_label", "caption_geometry"}.intersection(self.sources)) or (
             "layout_table" in self.sources and "focused_model" in self.sources
         ) or (
             "pdf_image" in self.sources and ("pdf_drawing" in self.sources or self.score >= 0.60)
@@ -403,6 +403,38 @@ def crop_problem(match, region_boxes, spans, prose, images):
     return None
 
 
+def recover_drawing_crop(match, caption, drawings, context, obstacles):
+    _, geometry, caption_boxes, bands, spans, prose, images = context
+    bounds = caption_box(caption)
+    column = column_at(bounds, bands)
+    candidates = []
+    for drawing in drawings:
+        if not similar_boxes(match.box, drawing):
+            continue
+        sources = tuple(dict.fromkeys((*match.sources, "layout_model", "pdf_drawing", "caption_geometry")))
+        native = padded_crop(Detection(drawing, match.score, sources), geometry, caption_boxes)
+        box = envelope(native.box, match.box)
+        gap = caption_distance(box, bounds)
+        if (gap > 28 or max(abs(a - b) for a, b in zip(box, match.box)) > 24
+                or (column is not None and column_at(box, bands) != column)
+                or any(other != bounds and caption_distance(box, other) <= gap + 12 for other in caption_boxes)
+                or any(intersects(box, other) for other in caption_boxes)):
+            continue
+        corridor = (box[0], min(box[3], bounds[3]), box[2], max(box[1], bounds[1]))
+        if any(intersects(corridor, line) for line in prose):
+            continue
+        if any(intersects(box, span) and not intersects(match.box, span) and not panel_inside(span, drawing)
+               for span in spans):
+            continue
+        candidate = Detection(box, match.score, sources, match.label)
+        if not crop_problem(candidate, obstacles, spans, prose, images):
+            candidates.append(candidate)
+    if not candidates:
+        return None
+    best = min(candidates, key=lambda candidate: area(candidate.box))
+    return best if all(similar_boxes(best.box, candidate.box) for candidate in candidates) else None
+
+
 def retry_window(match, caption, geometry, caption_boxes, bands):
     width, height = geometry["width_pt"], geometry["height_pt"]
     bounds = caption_box(caption)
@@ -646,6 +678,10 @@ def add_automatic_crops(prepared, detector, progress):
                 refined, attempt = retry_crop(detector, prepared, page, label, match, result["reason"], context,
                                               tables, table_captions, repair)
                 result["retry"] = attempt
+                if refined is None and match and result["reason"] in ("low_confidence", "crosses_extracted_text"):
+                    obstacles = [region.box for region in prepared.regions.get(page, ())]
+                    obstacles.extend(other.box for name, _, other, _ in proposals if name != label and other)
+                    refined = recover_drawing_crop(match, caption, drawings, context, obstacles)
                 if refined:
                     record_crop(result, refined, caption_description(label, caption))
                     result.pop("reason")

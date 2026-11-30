@@ -185,3 +185,16 @@ To repeat the package audit, save each EPUB and its CLI `--review-output` JSON u
 Re-exported all four complete books without saved profiles. The package comparison found 116 captions whose continuation moved into the caption itself. Inmon accounted for 114, including Figure 2.28. Fundamentals and DDIA each accounted for one. Of these, 70 were attached to figure images and 46 were standalone. Every moved block's text was accounted for in its new caption, including words joined across line-end hyphens. The other prose blocks kept their text, and caption anchors kept their IDs. A three-line caption test also verifies that emphasis and an inline link survive, and a separate test covers nearby technical columns.
 
 The four books retained all 435 previously embedded figure assets, with matching PNG contents and crop decisions. The EPUBs preserved all 951 chapter links to original pages. The full-book scores remained 20 of 23 with fallback access for the three missing figures and zero extras on the annotated pages. The separate 24-figure benchmark remained at 21 passes both with and without saved profiles. Two uploads through the browser API confirmed that the complete caption and original-page link survived with the model enabled and with missing model files. EPUBCheck passed all four full exports and both upload samples without warnings or errors. Apple Books device checks remain pending.
+
+### Recovering weak detections with PDF drawing geometry
+
+Poppler reports the Inmon PDF as untagged. The file still exposes individual vector paths and text positions. After the regular detection and focused retry, Hermes can accept a weak crop when it substantially agrees with a native drawing group and a single nearby printed caption. Caption, column, prose, and overlap checks apply to the recovered bounds. The review report records `caption_geometry` as additional evidence and retains the original retry outcome.
+
+| Full book | Figure candidates | Applied before → after | Still unresolved |
+| --- | ---: | ---: | ---: |
+| Building the Data Warehouse | 230 | 128 → 159 | 71 |
+| The Data Warehouse Toolkit | 203 | 83 → 152 | 51 |
+
+The full EPUB comparison found no removed or resized previously applied crops. Each new crop had a matching printed figure label and an embedded PNG. Visual checks covered the three recovered reference figures and 12 further figures across the two books. Every unresolved caption kept a working link to an original page in the EPUB. The candidate totals reflect figures identified by Hermes and are not a manual inventory of the books.
+
+The reference suite grew from 21 to 24 of 24 passes with and without saved profiles, with zero extras. Inmon Figures 1.1 and 2.26 covered 99.6% and 99.3% of their reference regions. Toolkit Figure 7-1 covered 99.6%. These are known diagnostic cases in the regression comparison. Both full EPUBs and both sample EPUBs passed EPUBCheck. The remaining book-wide misses include low-confidence matches, ambiguous alternatives, text conflicts, and absent visual detections. Caption-first discovery on a fresh set of examples remains open.

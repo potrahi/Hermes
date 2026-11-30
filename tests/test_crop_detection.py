@@ -8,7 +8,7 @@ from xml.etree.ElementTree import fromstring
 from hermes.crop_boundaries import extend_edge
 from hermes.crop_detection import (
     CropDetector, Detection, add_automatic_crops, assign_crops, boundary_candidates, choose_crop, panel_groups,
-    complete_label_frame, repair_edges,
+    complete_label_frame, recover_drawing_crop, repair_edges,
 )
 from hermes.figure_discovery import drawing_groups, figure_candidates, page_frame, pdf_box
 from hermes.profiles import BookProfile
@@ -112,6 +112,24 @@ class CropDetectionTests(unittest.TestCase):
         self.assertEqual(complete_label_frame(match, PAGE, [drawing], [heading], [], []), match)
         self.assertEqual(complete_label_frame(match, PAGE, [drawing], [fragment], [(60, 65, 130, 80)], []),
                          match)
+
+    def test_drawing_geometry_recovers_a_weak_match_with_one_clear_caption(self):
+        match = Detection((62, 80, 307, 214), .46)
+        drawing = (64, 78, 312, 219)
+        caption_boxes = [CAPTION["bbox_pt"]]
+        context = ([], PAGE, caption_boxes, (), [], [], [])
+        result = recover_drawing_crop(match, CAPTION, [drawing], context, [])
+        self.assertEqual(result.box, (62, 76, 314, 221))
+        self.assertEqual(result.score, .46)
+        self.assertIn("caption_geometry", result.sources)
+        self.assertTrue(result.confirmed_boundary)
+
+        self.assertIsNone(recover_drawing_crop(match, CAPTION, [(65, 80, 170, 219)], context, []))
+        self.assertIsNone(recover_drawing_crop(match, CAPTION, [drawing], context, [(305, 90, 330, 110)]))
+        blocked = ([], PAGE, caption_boxes, (), [], [(70, 222, 300, 229)], [])
+        self.assertIsNone(recover_drawing_crop(match, CAPTION, [drawing], blocked, []))
+        competing = ([], PAGE, [*caption_boxes, (65, 64, 280, 70)], (), [], [], [])
+        self.assertIsNone(recover_drawing_crop(match, CAPTION, [drawing], competing, []))
 
     def test_raster_edge_stops_at_blank_gutter_and_ignores_separated_prose(self):
         projection = [True, True, False, False, False, True, True, False, True, True, True]

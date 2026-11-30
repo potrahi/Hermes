@@ -189,6 +189,8 @@ Before inserting a captioned figure, Hermes checks for clipping against embedded
 
 A full-page detection classified as a table can support a figure crop when the focused pass detects an image at the same bounds and a nearby printed figure caption matches. Hermes checks for a closer table caption, competing figure matches, and intervening body prose before applying this fallback.
 
+For a weak or partially clipped figure detection, Hermes can use a closely matching group of vector graphics from the PDF. A nearby unambiguous caption and agreement between the visual and vector bounds are required. Hermes checks the result for prose, neighboring captions, and other crops before inserting it.
+
 When separate detections represent panels of one figure, Hermes can combine them under the printed caption. The combined region needs supporting PDF geometry or refined raster edges. Nearby captions, column boundaries, and body prose can prevent the merge.
 
 Wrapped captions keep their continuation lines when the font, indentation, and spacing match the printed caption. The continuation retains inline formatting and links, whether the caption accompanies a crop or remains in the reflowed text.
