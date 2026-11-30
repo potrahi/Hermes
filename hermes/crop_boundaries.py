@@ -4,6 +4,27 @@ import math
 from .inspection import render_pdf_page
 
 
+def local_ink_bounds(data, window, scale):
+    """Return visible bounds in PDF points if the rendered window has a blank border."""
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as image:
+        ink = np.asarray(image.convert("RGB")).min(axis=2) < 225
+    rows = np.flatnonzero(ink.sum(axis=1) >= 2)
+    columns = np.flatnonzero(ink.sum(axis=0) >= 2)
+    if not len(rows) or not len(columns):
+        return None
+    left, top = (math.floor(edge * scale) for edge in window[:2])
+    cutoff = round(1.5 * scale)
+    if (rows[0] < cutoff or columns[0] < cutoff or rows[-1] >= ink.shape[0] - cutoff
+            or columns[-1] >= ink.shape[1] - cutoff):
+        return None
+    return tuple(round(float(value) / scale, 2) for value in (
+        left + columns[0], top + rows[0], left + columns[-1] + 1, top + rows[-1] + 1,
+    ))
+
+
 def extend_edge(projection, edge, direction, limit, step):
     blank = 0
     for distance in range(1, limit + 1):

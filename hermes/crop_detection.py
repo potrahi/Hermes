@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 
-from .crop_boundaries import refine_scan_candidates
-from .figure_discovery import area, document_geometry, envelope, figure_candidates, near, same_region
+from .crop_boundaries import local_ink_bounds, refine_scan_candidates
+from .figure_discovery import area, document_geometry, envelope, figure_candidates, near, plausible_figure, same_region
 from .inspection import render_pdf_page
 from .layout import CAPTION_PREFIX, normalized_heading, read_spans
 from .regions import Region, intersects, render_crop_png
@@ -33,7 +33,7 @@ class Detection:
     @property
     def confirmed_boundary(self):
         return bool({"panel_group", "internal_label", "caption_geometry", "caption_pdf_objects",
-                     "caption_typeset"}.intersection(self.sources)) or (
+                     "caption_typeset", "caption_raster"}.intersection(self.sources)) or (
             "layout_table" in self.sources and "focused_model" in self.sources
         ) or (
             "pdf_image" in self.sources and ("pdf_drawing" in self.sources or self.score >= 0.60)
@@ -310,12 +310,12 @@ def crosses_text(box, spans):
     ) for span in spans)
 
 
-def protected_prose(spans, font):
+def protected_prose(spans, font, *, minimum_length=42):
     if not font:
         return []
     return [
         span.evidence()["bbox_pt"] for span in spans
-        if span.font == (font["family"], font["size_pt"]) and len(span.text) >= 42
+        if span.font == (font["family"], font["size_pt"]) and len(span.text) >= minimum_length
     ]
 
 
@@ -507,6 +507,62 @@ def search_typeset_figure(caption, text, body_font, context, obstacles):
     candidate = padded_crop(Detection(box, 0, ("caption_typeset",)), geometry, separators)
     if (caption_distance(box, bounds) > 25 or (column is not None and column_at(candidate.box, bands) != column)
             or any(intersects(candidate.box, other) for other in separators)
+            or crop_problem(candidate, obstacles, spans, prose, images)):
+        return None
+    return candidate
+
+
+def recover_visible_figure(prepared, page, match, caption, context, obstacles, margins):
+    """Confirm a candidate's extent in the artwork immediately above its caption."""
+    _, geometry, caption_boxes, bands, spans, prose, images = context
+    bounds = caption_box(caption)
+    if match.box[3] > bounds[1]:
+        return None
+    width, height = geometry["width_pt"], geometry["height_pt"]
+    column = column_at(bounds, bands)
+    if bands and column is None:
+        return None
+    wide = match.box[2] - match.box[0] >= .9 * width
+    margin_left, margin_right = (0, width) if wide else (.065 * width, .945 * width)
+    x1 = max(margin_left, match.box[0] - 42)
+    x2 = min(margin_right, match.box[2] + 42)
+    if column is not None:
+        band, side = column
+        left, right = bands[band].gutter
+        x1, x2 = (x1, min(x2, left)) if side == 0 else (max(x1, right), x2)
+    top = max(height * .055, match.box[1] - 42)
+    preceding_margins = [box for box in margins if box[3] <= match.box[1]]
+    for other in [*caption_boxes, *prose, *obstacles, *preceding_margins]:
+        if top < other[3] <= bounds[1] and horizontal_overlap((x1, 0, x2, 0), other) > 0:
+            top = other[3] + 2
+    bottom = bounds[1] - 2
+    window = (x1, top, x2, bottom)
+    if x2 - x1 < 45 or bottom - top < 35:
+        return None
+    try:
+        data = render_crop_png(prepared.source, page, window, prepared.poppler_bin, scale=3)
+        ink = local_ink_bounds(data, window, 3)
+    except (ImportError, OSError, ValueError) as failure:
+        LOGGER.warning("Could not verify artwork pixels on PDF page %s: %s", page, failure)
+        return None
+    if (not ink or not plausible_figure(ink, width, height) or not same_region(ink, match.box, True)
+            or caption_distance(ink, bounds) > 28):
+        return None
+    sources = tuple(dict.fromkeys((*match.sources, "caption_raster")))
+    candidate = padded_crop(Detection(ink, match.score, sources), geometry, [*caption_boxes, *prose])
+    # Sparse marks can extend past the pixel projection. Keep complete PDF text runs
+    # when their full bounds still fit inside this isolated artwork window.
+    expanded = candidate.box
+    for span in spans:
+        if crosses_text(candidate.box, [span]):
+            expanded = envelope(expanded, expand_box(span, geometry, 1))
+    if expanded != candidate.box:
+        if (envelope(expanded, window) != window or max(abs(a - b) for a, b in zip(expanded, candidate.box)) > 18
+                or any(intersects(expanded, span) and not intersects(candidate.box, span) for span in spans)):
+            return None
+        candidate = Detection(expanded, match.score, sources)
+    if (any(other != bounds and caption_distance(ink, other) <= caption_distance(ink, bounds) + 12
+            for other in caption_boxes)
             or crop_problem(candidate, obstacles, spans, prose, images)):
         return None
     return candidate
@@ -748,6 +804,9 @@ def add_automatic_crops(prepared, detector, progress):
             outcomes.append(result)
         if error is None:
             context = captions, geometry, caption_boxes, bands, spans, prose, images
+            body_font = report["layout"].get("typical_body_font")
+            full_prose = protected_prose(text, body_font, minimum_length=0)
+            raster_context = captions, geometry, caption_boxes, bands, spans, full_prose, images
             table_captions = [caption_box(entry) for entry in layout["caption_candidates"]
                               if entry["type"] == "table" and not entry["possible_inline_reference"]]
             for caption, match, result in pending:
@@ -762,9 +821,19 @@ def add_automatic_crops(prepared, detector, progress):
                         refined = recover_drawing_crop(match, caption, drawings, context, obstacles)
                     if refined is None:
                         refined = search_pdf_objects(caption, drawings, context, obstacles)
-                    if refined is None and not drawings and not images and result["reason"] == "no_matching_detection":
-                        refined = search_typeset_figure(caption, text, report["layout"].get("typical_body_font"),
-                                                        context, obstacles)
+                    margins = [row["bbox_pt"] for row in layout.get("margin_candidates", ())]
+                    if refined is None and result["reason"] == "no_matching_detection":
+                        typeset = search_typeset_figure(caption, text, body_font, context, obstacles)
+                        if typeset and (drawings or images):
+                            body_lines = [span.evidence()["bbox_pt"] for span in text if span.font
+                                          and span.font[1] > body_font["size_pt"] - 1.5]
+                            typeset_context = captions, geometry, caption_boxes, bands, spans, body_lines, images
+                            refined = recover_visible_figure(prepared, page, typeset, caption, typeset_context,
+                                                             obstacles, margins)
+                        else:
+                            refined = typeset
+                    if refined is None and match and result["reason"] in ("low_confidence", "crosses_extracted_text"):
+                        refined = recover_visible_figure(prepared, page, match, caption, raster_context, obstacles, margins)
                 if refined:
                     record_crop(result, refined, caption_description(label, caption))
                     result.pop("reason")

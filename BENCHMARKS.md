@@ -209,3 +209,10 @@ The fallback searches for neighboring PDF objects above a detected caption. Pros
 | The Data Warehouse Toolkit | 203 | 152 → 184 | 19 |
 
 All previously embedded crops kept their bounds. Each of the 99 additions had a matching figure label and packaged PNG. No extra crops appeared on the annotated pages, and all 24 existing reference figures passed. The rendered comparisons above were sampled outside the original reference set. They test the new modes without counting the benchmark as a complete inventory of either book.
+### Verifying crop bounds against the rendered page
+
+Hermes confirms weak model matches and compact typeset figures by rendering the bounded region above the printed caption. The visible bounds must agree with the initial figure region, fit within a blank border, and clear adjacent captions, crops, and body text. Even a short final line of a paragraph sets the search boundary. Sparse marks can be added using the complete embedded text run when that run fits inside the same region.
+
+Full exports without saved profiles recovered 4 additional Inmon figures and 19 Toolkit figures. Each of the 230 Inmon and 203 Toolkit figure captions detected in these books has an attached image. Previously applied crops kept their bounds. A separate text extraction confirmed that neither book had omitted any standalone labels in its predominant figure caption font.
+
+Compared all 23 newly recovered images with their source pages. Inmon Figure 10.5 keeps its diagram, dotted line, and labels. Toolkit Figure 6-17 keeps both report panels, and Figure 19-3 spans nearly the full page width. Four Toolkit paragraph endings led to a stricter body-text boundary and a regression test. The full exports and a four-page upload through the local HTTP API passed EPUBCheck. The 24 reference figures passed with and without saved profiles, with zero extra crops on those pages. Apple Books rendering on a physical device remains pending.

@@ -8,7 +8,8 @@ from xml.etree.ElementTree import fromstring
 from hermes.crop_boundaries import extend_edge
 from hermes.crop_detection import (
     CropDetector, Detection, add_automatic_crops, assign_crops, boundary_candidates, choose_crop, panel_groups,
-    complete_label_frame, recover_drawing_crop, repair_edges, search_pdf_objects, search_typeset_figure,
+    complete_label_frame, recover_drawing_crop, recover_visible_figure, repair_edges, search_pdf_objects,
+    search_typeset_figure,
 )
 from hermes.figure_discovery import drawing_groups, figure_candidates, page_frame, pdf_box
 from hermes.profiles import BookProfile
@@ -151,6 +152,48 @@ class CropDetectionTests(unittest.TestCase):
         text[-1].font = ("Body", 11)
         self.assertIsNone(search_typeset_figure(CAPTION, text, body, context, []))
 
+    @patch("hermes.crop_detection.render_crop_png", return_value=b"image")
+    @patch("hermes.crop_detection.local_ink_bounds", return_value=(62, 96, 315, 218))
+    def test_visible_artwork_respects_prose_and_matches_the_detection(self, ink, render):
+        prepared = SimpleNamespace(source=Path("book.pdf"), poppler_bin=None)
+        match = Detection((55, 75, 320, 221), .55)
+        context = ([], PAGE, [CAPTION["bbox_pt"]], (), [], [(60, 35, 320, 92)], [])
+        accepted = recover_visible_figure(prepared, 2, match, CAPTION, context, [], [])
+        self.assertEqual(accepted.box, (60, 94, 317, 220))
+        self.assertEqual(accepted.sources, ("caption_raster",))
+        render.assert_called_once_with(prepared.source, 2, (26, 94, 362, 228), None, scale=3)
+        self.assertIsNone(recover_visible_figure(prepared, 2, match, CAPTION, context, [(100, 105, 120, 140)], []))
+        dotted_rule = (95, 170, 330, 179)
+        context = ([], PAGE, [CAPTION["bbox_pt"]], (), [dotted_rule], [], [])
+        accepted = recover_visible_figure(prepared, 2, match, CAPTION, context, [], [])
+        self.assertEqual(accepted.box, (60, 94, 331, 220))
+        context = ([], PAGE, [CAPTION["bbox_pt"]], (), [dotted_rule], [dotted_rule], [])
+        self.assertIsNone(recover_visible_figure(prepared, 2, match, CAPTION, context, [], []))
+        ink.return_value = (64, 195, 135, 218)
+        self.assertIsNone(recover_visible_figure(prepared, 2, match, CAPTION, context, [], []))
+
+    @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False, ())}, []))
+    @patch("hermes.crop_detection.render_crop_png", return_value=b"image")
+    @patch("hermes.crop_detection.local_ink_bounds", return_value=(63, 103, 315, 218))
+    def test_raster_recovery_keeps_short_preceding_prose_outside_the_crop(self, ink, render, geometry):
+        page = fromstring('<page number="2"><text left="60" top="80" width="80" height="11" '
+                          'font="0">End of paragraph.</text></page>')
+        source = SimpleNamespace(
+            source=Path("book.pdf"), poppler_bin=None, regions={}, profile=BookProfile(), pages=[None, page],
+            fonts={"0": ("Body", 11)}, report={"pages": [PAGE, PAGE], "layout": {
+                "typical_body_font": {"family": "Body", "size_pt": 11},
+                "pages": [{"page": 2, "caption_candidates": [CAPTION]}],
+            }},
+        )
+        detector = Mock()
+        detector.detect.return_value = [Detection((62, 77, 315, 222), .55)]
+        detector.detect_region.return_value = []
+        add_automatic_crops(source, detector, Mock())
+        [item] = source.report["automatic_crops"]["items"]
+        self.assertEqual(item["status"], "applied")
+        self.assertEqual(item["bbox_pt"], (61, 101, 317, 220))
+        render.assert_called_once_with(source.source, 2, (26, 93, 359, 228), None, scale=3)
+
     def test_raster_edge_stops_at_blank_gutter_and_ignores_separated_prose(self):
         projection = [True, True, False, False, False, True, True, False, True, True, True]
         self.assertEqual(extend_edge(projection, 9, -1, 9, 3), 5)
@@ -171,7 +214,8 @@ class CropDetectionTests(unittest.TestCase):
                          (None, "ambiguous_detection"))
 
     @patch("hermes.crop_detection.document_geometry", return_value=({2: ([], [], False, ())}, []))
-    def test_auto_crop_preserves_existing_regions_and_reports_unsafe_boxes(self, geometry):
+    @patch("hermes.crop_detection.recover_visible_figure", return_value=None)
+    def test_auto_crop_preserves_existing_regions_and_reports_unsafe_boxes(self, artwork, geometry):
         original = Region((50, 50, 90, 76), "Figure 1-2", "Reviewed.")
         page = fromstring('<page number="2"><text left="240" top="90" width="130"'
                           ' height="12">Nearby paragraph</text></page>')
