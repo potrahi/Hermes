@@ -221,3 +221,10 @@ Compared all 23 newly recovered images with their source pages. Inmon Figure 10.
 An isolated figure label linked to a different PDF page is treated as an inline reference during crop discovery. Links on the same page and full caption text retain their usual classification. The four-book comparison changed six entries in Designing Data-Intensive Applications, each verified on the source page as a reference to an illustration elsewhere. The change preserved all detected figure captions in the other three books. The 24 reference figures still pass with and without saved profiles.
 
 The rebuilt Designing Data-Intensive Applications EPUB retained all 104 crop decisions and image bytes, along with the figure links in the text. Its review report has no remaining crop requests. EPUBCheck reported no errors or warnings.
+### Figure captions with flush-left wraps and multiple sentences
+
+Caption reconstruction recognizes wraps aligned with either the figure label or the caption text. A close line in the caption typeface can follow a sentence that nearly fills the source line. Hanging bullet lists that belong to a figure caption retain a break before each item. The surrounding prose remains in the chapter flow.
+
+Source comparisons found 15 repaired figure captions: 12 in The Data Warehouse Toolkit, two in Building the Data Warehouse, and one in Designing Data-Intensive Applications. Examples include Toolkit Figure 1-3, Inmon Figures 3.25 and 3.32, and DDIA Figure 2-3. Fundamentals of Data Engineering had no caption changes in the comparison. All 24 reference figures passed with and without saved profiles.
+
+The three rebuilt EPUBs contain all 15 complete captions as `figcaption` elements, with the existing images byte-identical. EPUBCheck passed without errors or warnings.

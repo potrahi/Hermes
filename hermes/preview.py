@@ -156,7 +156,7 @@ def build_preview(source, start, end, *, poppler_bin=None, region_file=None, pro
 def classify_rows(rows, number, height, layout, typical, size, chapter_depth, chapter):
     matched = {tuple(item["bbox_pt"]): item for item in layout["heading_candidates"]}
     captions = {
-        tuple(item["bbox_pt"]) for item in layout["caption_candidates"]
+        tuple(item["bbox_pt"]): item for item in layout["caption_candidates"]
         if not item["possible_inline_reference"]
     }
     caption_line = None
@@ -188,7 +188,7 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
         text = "".join(run.text for run in runs)
         if not text:
             continue
-        caption = boxes[0] in captions
+        caption = captions.get(boxes[0])
         marker = LIST_MARKER.match(text)
         footnote = FOOTNOTE_MARKER.match(text)
         code = read_code_row(row)
@@ -196,12 +196,15 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
             prefix = CAPTION_PREFIX.fullmatch(spans[0].text)
             start = 1 if prefix and len(spans) > 1 else 0
             caption_line = Line(number, bbox, flow_top, runs, "caption", font=spans[start].font,
-                                caption_body_left=spans[start].left)
+                                caption_body_left=spans[start].left,
+                                figure_label_left=spans[0].left if caption.get("type") == "figure" else None)
             yield caption_line
-        elif follows_caption(previous_caption, spans) and not (code or marker or footnote or REFERENCE_MARKER.match(text)):
-            # A small caption font also occurs in tables and technical notes.
-            caption_line = Line(number, bbox, flow_top, runs, "paragraph", font=spans[0].font,
-                                flow_left=flow_left, caption_body_left=previous_caption.caption_body_left)
+        elif (not (code or footnote or REFERENCE_MARKER.match(text))
+              and follows_caption(previous_caption, spans, layout.get("body_horizontal_bounds_pt"), marker=marker)):
+            caption_line = Line(number, bbox, flow_top, runs, "paragraph", font=previous_caption.font,
+                                marker=marker[1] if marker else None, flow_left=flow_left,
+                                caption_body_left=previous_caption.caption_body_left,
+                                figure_label_left=previous_caption.figure_label_left)
             yield caption_line
         elif code:
             yield Line(number, bbox, flow_top, (Run(code[0]),), "code", code_pitch=code[1])
@@ -222,15 +225,38 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
             yield Line(number, bbox, flow_top, runs, "paragraph", flow_left=flow_left, font=spans[0].font)
 
 
-def follows_caption(previous, spans):
-    if previous is None or not previous.font or STOP.search(previous.text) or CAPTION_PREFIX.match(spans[0].text):
+def follows_caption(previous, spans, body_bounds=None, *, marker=None):
+    if previous is None or not previous.font or CAPTION_PREFIX.match(spans[0].text):
         return False
     family, size = previous.font
     offset = spans[0].top - previous.bbox[1]
-    return (not MONOSPACE.search(family) and all(span.font == previous.font for span in spans)
-            and 0.65 * size <= offset <= 1.5 * size
-            and abs(spans[0].left - previous.caption_body_left) <= size * 0.25
-            and all(right.left - left.left - left.width <= size for left, right in zip(spans, spans[1:])))
+    if (MONOSPACE.search(family) or not 0.65 * size <= offset <= 1.5 * size
+            or any(right.left - left.left - left.width > size for left, right in zip(spans, spans[1:]))):
+        return False
+    label_left = previous.figure_label_left
+    if label_left is None:
+        return (not marker and not STOP.search(previous.text) and all(span.font == previous.font for span in spans)
+                and abs(spans[0].left - previous.caption_body_left) <= size * 0.25)
+
+    body_left = previous.caption_body_left
+    left = spans[0].left
+    hanging = body_left - label_left > size
+    if marker:
+        if not (marker[1] and hanging and abs(left - body_left) <= size * 0.25
+                and (previous.marker or previous.text.endswith(":"))):
+            return False
+    else:
+        anchors = (body_left, label_left)
+        aligned = any(abs(left - anchor) <= size * 0.25 for anchor in anchors)
+        bullet_wrap = previous.marker and body_left < left <= body_left + size
+        near_margin = body_bounds and previous.bbox[2] >= body_bounds[1] - 2.5 * size
+        if not (aligned or bullet_wrap) or (STOP.search(previous.text) and not near_margin):
+            return False
+
+    # A few words of inline code or emphasis can use a different face.
+    matching_width = sum(span.width for span in spans if span.font == previous.font)
+    return (matching_width >= 0.6 * sum(span.width for span in spans)
+            and all(span.font and abs(span.font[1] - size) <= 1.25 for span in spans))
 
 
 def visual_chapter_opener(lines, source_page, size):
@@ -304,7 +330,7 @@ def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True):
         if can_continue:
             if current["kind"] == "code":
                 current["code_lines"].append(line)
-            elif current["kind"] == "review":
+            elif current["kind"] == "review" or (current["kind"] == "caption" and line.marker):
                 current["runs"].append(Run("\n"))
                 current["runs"].extend(line.runs)
             elif append_line(current["runs"], line.runs, words):
@@ -415,10 +441,12 @@ def render_blocks(blocks, *, image_sources=None, link_target=None):
     if link_target is None:
         link_target = lambda value: value
 
-    def render_runs(runs):
+    def render_runs(runs, *, caption=False):
         contents = []
         for run in runs:
             text = escape(run.text)
+            if caption:
+                text = text.replace("\n", "<br />")
             for style in reversed(run.styles):
                 text = f"<{style}>{text}</{style}>"
             if run.href:
@@ -439,7 +467,7 @@ def render_blocks(blocks, *, image_sources=None, link_target=None):
                 return marker + f'<figure><img src="{block["page_image"]}" alt="Original PDF page {number}" /></figure>'
             return marker
         pages = ",".join(str(region["page"]) for region in block["source_regions"])
-        text = render_runs(block["runs"])
+        text = render_runs(block["runs"], caption=block["kind"] == "caption")
         attributes = f'id="{block["id"]}" data-pdf-pages="{pages}"'
         if block["review_flags"]:
             attributes += f' data-review="{",".join(block["review_flags"])}"'
@@ -457,7 +485,7 @@ def render_blocks(blocks, *, image_sources=None, link_target=None):
             caption = block.get("caption")
             asset = block["asset"]
             caption_id = f'{block["id"]}-caption' if caption is None else caption["id"]
-            caption_text = escape(asset["caption_label"]) if caption is None else render_runs(caption["runs"])
+            caption_text = escape(asset["caption_label"]) if caption is None else render_runs(caption["runs"], caption=True)
             if block["kind"] == "figure":
                 source = image_sources[block["id"]] if epub else f'data:image/png;base64,{asset["image_base64"]}'
                 picture = f'<img src="{escape(source, quote=True)}" alt="{escape(asset["description"], quote=True)}" />'

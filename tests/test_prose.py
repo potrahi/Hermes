@@ -1,13 +1,65 @@
 import unittest
-from xml.etree.ElementTree import Element, SubElement
+from xml.etree.ElementTree import Element, SubElement, fromstring
 
 from hermes.layout import Span, profile_layout, read_spans
 from hermes.links import resolve_links
-from hermes.preview import assemble_blocks, classify_rows, follows_caption
+from hermes.preview import assemble_blocks, classify_rows, follows_caption, render_blocks
 from hermes.prose import Line, Run, page_rows
+from hermes.regions import attach_captions
 
 
 class ProseRegressionTests(unittest.TestCase):
+    def test_figure_caption_wraps_are_rendered_with_the_figure(self):
+        root = Element("pdf2xml")
+        page = SubElement(root, "page", number="2", width="500", height="660")
+        fonts = {"0": ("Serif", 11), "1": ("Caption", 9)}
+        for font, left, top, width, value in (
+            ("0", 70, 70, 360, "This establishes the main body typeface used for the prose on this page."),
+            ("1", 70, 100, 45, "Figure 2.1"),
+            ("1", 122, 100, 265, "A long description that wraps to"),
+            ("1", 70, 112, 65, "the figure's left edge."),
+            ("0", 70, 124, 300, "The prose that follows belongs to the chapter."),
+            ("1", 70, 170, 45, "Figure 2.2"),
+            ("1", 122, 170, 300, "The first sentence fills most of the source line."),
+            ("1", 122, 182, 125, "This is also part of the caption."),
+            ("1", 122, 194, 155, "A separate short technical note."),
+            ("1", 70, 240, 45, "Figure 2.3"),
+            ("1", 122, 240, 120, "The illustration shows:"),
+            ("1", 122, 252, 108, "• The first example."),
+            ("1", 122, 264, 165, "• The second example"),
+            ("1", 127, 276, 95, "with a wrapped line."),
+            ("0", 70, 310, 360, "Ordinary body text has a different font and a different line spacing from the caption."),
+            ("0", 70, 325, 360, "The main section continues here with another full line of body text across the page."),
+            ("0", 70, 340, 360, "Several lines make up this paragraph, written in the same familiar typeface."),
+            ("0", 70, 355, 360, "This continues the chapter narrative and never belongs to the description above."),
+            ("0", 70, 370, 360, "These sentences represent the font used for the rest of the surrounding chapter."),
+        ):
+            span = SubElement(page, "text", font=font, left=str(left), top=str(top), width=str(width), height="9")
+            span.text = value
+
+        report = profile_layout(root, fonts, [])
+        [layout] = report["pages"]
+        layout["body_horizontal_bounds_pt"] = [70, 430]
+        rows = page_rows(page, fonts, layout, 11)[(0, 0)]
+        lines = list(classify_rows(rows, 2, 660, layout, report["typical_body_font"], 11, 0, None))
+        for number, top in enumerate((100, 170, 240), 1):
+            asset = {"caption_label": f"Figure 2.{number}", "description": "A figure."}
+            lines.append(Line(2, (70, top - 20, 390, top - 6), top - 20, (), "figure", asset=asset))
+        blocks = []
+        assemble_blocks(blocks, sorted(lines, key=lambda line: line.flow_top), layout, 11, set())
+        blocks = attach_captions(blocks)
+        images = {block["id"]: "art.png" for block in blocks if block["kind"] == "figure"}
+        html = fromstring("<section>" + render_blocks(blocks, image_sources=images) + "</section>")
+        captions = html.findall("./figure/figcaption")
+        self.assertEqual(["".join(element.itertext()) for element in captions[:2]], [
+            "Figure 2.1 A long description that wraps to the figure's left edge.",
+            "Figure 2.2 The first sentence fills most of the source line. This is also part of the caption.",
+        ])
+        self.assertEqual([br.tail for br in captions[2].findall("br")],
+                         ["• The first example.", "• The second example with a wrapped line."])
+        self.assertIn("The prose that follows belongs to the chapter.", [p.text for p in html.findall("p")])
+        self.assertEqual(html.find("./aside/pre").text, "A separate short technical note.")
+
     def test_cross_page_figure_links_are_inline_references(self):
         root = Element("pdf2xml")
         page = SubElement(root, "page", number="2", width="500", height="660")

@@ -49,6 +49,7 @@ class Line:
     asset: dict | None = None
     font: tuple[str, float] | None = None
     caption_body_left: float | None = None
+    figure_label_left: float | None = None
 
     @property
     def text(self):
