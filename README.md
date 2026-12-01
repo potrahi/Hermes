@@ -29,6 +29,8 @@ Open [Hermes](http://127.0.0.1:8765/). Keep the terminal open and press Ctrl+C t
 
 Jobs are stored in `output/web-jobs/`, and saved book corrections in `output/web-jobs/book-profiles/`. Back up that profiles directory if you want to take your saved corrections to another installation. Hermes can reuse them when you upload the same PDF.
 
+The default conversion uses the same layout rules for every book. When the layout model is installed, **Artwork detection** lets you choose between model-assisted detection and **PDF geometry only** for any upload. The CLI equivalent is `--geometry-only` on a full export. Use browser review to save your own crop corrections. To apply an existing custom profile explicitly, use `--profile` on the CLI or start the browser server with `--profiles-dir`.
+
 ## Scanned books
 
 Install [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) and the language data for your books. On Windows, use an installer linked by the Tesseract project and add it to PATH if installed outside the default location. On macOS, use `brew install tesseract` and `brew install tesseract-lang` for additional languages. On Debian or Ubuntu, use `sudo apt install tesseract-ocr tesseract-ocr-eng` and install other language packages as needed, for example `tesseract-ocr-deu`.
@@ -77,7 +79,7 @@ The container includes basic figure recovery from PDF geometry and manual crop r
 
 ## Project layout
 
-- `hermes/` contains the converter, browser app, and built-in book corrections. Corrections under `hermes/data/` apply only when the PDF fingerprint matches. The web app also keeps local corrections under `output/web-jobs/book-profiles/`.
+- `hermes/` contains the converter and browser app.
 - `scripts/project.py` sets up and launches the native app.
 - `tests/` contains unit tests and [optional conversion checks](tests/quality/README.md). These files stay outside the Docker image.
 

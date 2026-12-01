@@ -53,7 +53,14 @@ h3 { font-size: 1rem; overflow-wrap: anywhere; }
               linear-gradient(currentColor, currentColor) center 73% / 55% 1px no-repeat;
 }
 .form-actions { display: flex; flex-direction: column; gap: .8rem; align-items: flex-start; margin-top: 1rem; }
-#ocr-language { font: inherit; max-width: 100%; padding: .3rem .5rem; border: 1px solid var(--rule); border-radius: .35rem; }
+#ocr-language, #artwork-detection {
+  font: inherit;
+  max-width: 100%;
+  padding: .3rem .5rem;
+  border: 1px solid var(--rule);
+  border-radius: .35rem;
+}
+#artwork-settings { display: grid; gap: .35rem; }
 button, .primary { font: inherit; cursor: pointer; }
 .primary, .secondary {
   display: inline-block;

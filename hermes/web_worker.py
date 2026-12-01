@@ -13,7 +13,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
     parser.add_argument("attempt", type=Path)
-    parser.add_argument("profiles", type=Path)
+    parser.add_argument("profiles", type=Path, nargs="?")
     parser.add_argument("--filename", required=True)
     parser.add_argument("--poppler-bin", type=Path)
     parser.add_argument("--local-profiles", required=True, type=Path)

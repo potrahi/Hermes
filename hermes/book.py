@@ -120,10 +120,6 @@ def page_inventory(prepared, blocks, sections, contents_pages=()):
     represented = {region["page"] for block in blocks for region in block["source_regions"]}
     missing.update(set(inventory) - represented)
     missing.difference_update(contents_pages)
-    omitted = report.get("omitted_pages", ())
-    missing.difference_update(omitted)
-    for page in omitted:
-        inventory[page].update(status="omitted", fallback_reason="publisher_advertisement")
     for page, kind in report.get("front_matter", {}).items():
         if kind == "back_cover":
             inventory[page].update(status="source_image_only", fallback_reason="back_cover")
@@ -261,7 +257,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
         "review": {
             "schema_version": 1, "source": report["source"], "page_count": total,
             "pages_without_text": report["pages_without_text"], "pages": list(inventory.values()),
-            **{key: report[key] for key in ("reading_order", "ocr", "automatic_crops", "front_matter", "verified_crops")
+            **{key: report[key] for key in ("reading_order", "ocr", "automatic_crops", "front_matter")
                if key in report},
             **({"equations": equations} if equations else {}),
             "link_summary": links,

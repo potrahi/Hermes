@@ -22,7 +22,8 @@ class JobTests(unittest.TestCase):
             try:
                 attempt = root / original / "attempt-1"
                 attempt.mkdir(parents=True)
-                job = jobs.update({"id": original, "filename": "shared.pdf", "size": 20},
+                job = jobs.update({"id": original, "filename": "shared.pdf", "size": 20,
+                                   "artwork_detection": "geometry"},
                                   status="completed", attempt=1)
                 write_json(attempt / "analysis.json", {
                     "source": {"sha256": fingerprint}, "page_count": 1,
@@ -40,6 +41,7 @@ class JobTests(unittest.TestCase):
                     with ThreadPoolExecutor(max_workers=2) as executor:
                         revisions = list(executor.map(lambda change: jobs.revise(job, change), changes))
                 self.assertEqual({revision["source_id"] for revision in revisions}, {original})
+                self.assertEqual({revision["artwork_detection"] for revision in revisions}, {"geometry"})
                 latest = read_json(jobs.local_profiles / f"{fingerprint}.json")
                 self.assertEqual({region["caption"] for region in latest["regions"]}, set(labels))
                 with self.assertRaisesRegex(ValueError, "changed in a newer conversion"):
@@ -53,6 +55,7 @@ class JobTests(unittest.TestCase):
 
         def worker(args, **kwargs):
             name = next(arg for arg in args if arg.startswith("--filename="))
+            self.assertEqual("--crop-model" in args, name != "--filename=good.pdf")
             destination = Path(args[4])
 
             def wait():
@@ -76,10 +79,10 @@ class JobTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as path, patch("hermes.jobs.subprocess.Popen", side_effect=worker):
             root = Path(path)
-            jobs = Jobs(root, None, root, workers=2)
+            jobs = Jobs(root, None, root, root / "model", workers=2)
             try:
-                ids = [jobs.submit(name, io.BytesIO(source), len(source))["id"]
-                       for name in ("bad.pdf", "good.pdf", "later.pdf")]
+                ids = [jobs.submit(name, io.BytesIO(source), len(source), artwork_detection=detection)["id"]
+                       for name, detection in (("bad.pdf", "auto"), ("good.pdf", "geometry"), ("later.pdf", "auto"))]
                 reach(ids, ["running", "running", "queued"])
                 with self.assertLogs("hermes.jobs", "ERROR"):
                     release.set()

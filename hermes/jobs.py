@@ -200,7 +200,7 @@ class Jobs:
             key=lambda job: (job["created_at"], job["id"]), reverse=True,
         )
 
-    def submit(self, filename, stream, length, *, ocr="eng"):
+    def submit(self, filename, stream, length, *, ocr="eng", artwork_detection="auto"):
         job_id = uuid4().hex
         directory = self.directory / job_id
         directory.mkdir()
@@ -222,7 +222,8 @@ class Jobs:
                 if self.closed:
                     raise ValueError("Hermes is shutting down. Start it again before submitting a conversion.")
                 job = self.update(
-                    {"id": job_id, "filename": filename, "size": length, "created_at": timestamp(), "ocr": ocr},
+                    {"id": job_id, "filename": filename, "size": length, "created_at": timestamp(), "ocr": ocr,
+                     "artwork_detection": artwork_detection},
                     attempt=1, status="queued", stage="Waiting for the conversion worker", percent=0, error=None,
                 )
                 self.queue.put(job_id)
@@ -268,7 +269,7 @@ class Jobs:
                 revision = self.update(
                     {"id": job_id, "filename": job["filename"], "size": job["size"], "created_at": timestamp(),
                      "source_id": job.get("source_id", job["id"]), "revised_from": job["id"],
-                     "ocr": job.get("ocr", "eng")},
+                     "ocr": job.get("ocr", "eng"), "artwork_detection": job.get("artwork_detection", "auto")},
                     attempt=1, status="queued", stage="Waiting for the conversion worker", percent=0, error=None,
                 )
                 write_json(profile_path, profile)
@@ -330,16 +331,20 @@ class Jobs:
                 attempt = attempt_directory(self.directory, job)
                 args = [
                     sys.executable, "-m", "hermes.web_worker",
-                    str(self.source_path(job)), str(attempt), str(self.profiles),
+                    str(self.source_path(job)), str(attempt),
+                ]
+                if self.profiles is not None:
+                    args.append(str(self.profiles))
+                args.extend([
                     f'--filename={job["filename"]}',
                     "--local-profiles", str(self.local_profiles),
-                ]
+                ])
                 profile = self.record_path(job_id).with_name("profile.json")
                 if profile.is_file():
                     args.extend(("--profile", str(profile)))
                 if self.poppler_bin:
                     args.extend(("--poppler-bin", str(self.poppler_bin)))
-                if self.crop_model:
+                if self.crop_model and job.get("artwork_detection", "auto") == "auto":
                     args.extend(("--crop-model", str(self.crop_model)))
                 args.append(f'--ocr={job.get("ocr", "eng")}')
                 try:

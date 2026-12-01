@@ -28,6 +28,7 @@ def main():
     preview.add_argument("--pages", nargs=2, type=int, required=True, metavar=("START", "END"))
     export = commands.add_parser("export", help="Write a reflowable EPUB from a PDF.")
     export.add_argument("--output", type=Path, required=True, help="Destination EPUB file.")
+    export.add_argument("--geometry-only", action="store_true", help="Find artwork using only PDF geometry.")
     export.add_argument("--review-output", type=Path, help="Write the complete book's review report as JSON.")
     web = commands.add_parser("serve", help="Start the local browser interface.")
     web.add_argument("--port", type=int, default=8765, help="Loopback port (default: 8765).")
@@ -36,7 +37,7 @@ def main():
                      help="Listen address. Use 0.0.0.0 inside a container with a loopback-only published port.")
     web.add_argument("--browser-port", type=int, help="Published loopback port if different from --port.")
     web.add_argument("--jobs-dir", type=Path, default=Path("output/web-jobs"))
-    web.add_argument("--profiles-dir", type=Path, default=Path(__file__).with_name("data") / "profiles")
+    web.add_argument("--profiles-dir", type=Path, help="Optional directory of explicitly supplied book profiles.")
     mode = export.add_mutually_exclusive_group(required=True)
     mode.add_argument("--pages", nargs=2, type=int, metavar=("START", "END"))
     mode.add_argument("--full", action="store_true", help="Export the complete PDF with chapter navigation.")
@@ -63,7 +64,7 @@ def main():
                 raise ValueError("The browser port must be between 1 and 65535.")
             previous = signal.signal(signal.SIGTERM, stop_server)
             try:
-                serve(arguments.port, arguments.jobs_dir, arguments.poppler_bin, arguments.profiles_dir.resolve(),
+                serve(arguments.port, arguments.jobs_dir, arguments.poppler_bin, arguments.profiles_dir,
                       configured_crop_model(arguments.crop_model), workers=arguments.workers,
                       bind=arguments.bind, browser_port=arguments.browser_port)
             finally:
@@ -73,8 +74,10 @@ def main():
             report = inspect_pdf(arguments.pdf, arguments.poppler_bin, include_layout=arguments.layout)
         else:
             if arguments.command == "export":
-                if arguments.crop_model and not arguments.full:
-                    raise ValueError("--crop-model is available with --full export.")
+                if (arguments.crop_model or arguments.geometry_only) and not arguments.full:
+                    raise ValueError("Artwork detection options require --full export.")
+                if arguments.crop_model and arguments.geometry_only:
+                    raise ValueError("Choose a crop model or --geometry-only.")
                 if arguments.output.resolve() == arguments.pdf.resolve():
                     raise ValueError("The EPUB destination must differ from the source PDF.")
                 if arguments.review_output and (
@@ -83,7 +86,7 @@ def main():
                 ):
                     raise ValueError("--review-output needs a separate .json destination for a full book.")
                 if arguments.full:
-                    crop_model = configured_crop_model(arguments.crop_model)
+                    crop_model = None if arguments.geometry_only else configured_crop_model(arguments.crop_model)
                     book = build_book(
                         arguments.pdf, poppler_bin=arguments.poppler_bin,
                         region_file=arguments.regions, profile_file=arguments.profile,

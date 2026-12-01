@@ -103,13 +103,12 @@ def score_discovery(candidates, expected):
     return {"found": len(found), "missing": len(expected) - len(found), "extra": len(candidates) - len(matched)}
 
 
-def score_book(book, split, books_dir, poppler_bin, detector, use_profile):
+def score_book(book, split, books_dir, poppler_bin, detector):
     cases = [page for page in book["pages"] if split == "all" or page["split"] == split]
     if not cases:
         return [], Counter()
     source = ROOT / book["fixture"] if "fixture" in book else books_dir / book["pdf"]
-    profile = ROOT / book["profile"] if use_profile and "profile" in book else None
-    prepared = prepare_source(source, poppler_bin, None, profile)
+    prepared = prepare_source(source, poppler_bin, None, None)
     report = prepared.report
     if report["source"]["sha256"] != book["sha256"]:
         raise ValueError(f"The benchmark fingerprint does not match {source.name}.")
@@ -148,24 +147,19 @@ def main():
     reference = json.loads(REFERENCE.read_text(encoding="utf-8"))
     try:
         detector = CropDetector(args.crop_model)
-        runs = {}
-        for mode in ("unprofiled", "with_profiles"):
-            cases = []
-            counts = Counter()
-            discovery_counts = Counter()
-            for book in reference["books"]:
-                results, summary = score_book(
-                    book, args.split, args.books_dir, args.poppler_bin, detector, mode == "with_profiles",
-                )
-                cases.extend(results)
-                counts.update(summary)
-                for result in results:
-                    discovery_counts.update(result["discovery"]["counts"])
-            runs[mode] = {"pages": len(cases), "counts": dict(counts),
-                          "discovery_counts": dict(discovery_counts), "cases": cases}
+        cases = []
+        counts = Counter()
+        discovery_counts = Counter()
+        for book in reference["books"]:
+            results, summary = score_book(book, args.split, args.books_dir, args.poppler_bin, detector)
+            cases.extend(results)
+            counts.update(summary)
+            for result in results:
+                discovery_counts.update(result["discovery"]["counts"])
     except (OSError, ValueError) as error:
         parser.exit(1, f"figure crop benchmark: {error}\n")
-    print(json.dumps({"split": args.split, "runs": runs}, indent=2))
+    print(json.dumps({"split": args.split, "pages": len(cases), "counts": dict(counts),
+                      "discovery_counts": dict(discovery_counts), "cases": cases}, indent=2))
 
 
 if __name__ == "__main__":

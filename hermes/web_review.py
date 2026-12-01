@@ -12,6 +12,8 @@ from .regions import intersects, parse_regions
 
 
 def matching_profile(fingerprint, directory):
+    if directory is None:
+        return None
     for path in sorted(directory.glob("*.json")):
         if json.loads(path.read_text(encoding="utf-8")).get("sha256") == fingerprint:
             return path

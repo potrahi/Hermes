@@ -21,7 +21,7 @@ The [reference annotations](figures/reference.json) cover 33 pages and 24 refere
 python -m tests.quality.figure_crops --split all --crop-model models/PP-DocLayout-S
 ```
 
-All 24 illustrations passed with and without explicit book profiles. For a package-level audit, save each full EPUB as `<book-id>.epub` and its review report as `<book-id>.json` in the same directory. The IDs are in the reference annotations. Run:
+The check uses the default conversion rules without book profiles. For a package-level audit, save each full EPUB as `<book-id>.epub` and its review report as `<book-id>.json` in the same directory. The IDs are in the reference annotations. Run:
 
 ```text
 python -m tests.quality.epub_figures output/quality-audit

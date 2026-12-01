@@ -1,7 +1,7 @@
 {
   "coordinate_space": "PDF points from the top left; pages are 1-based",
   "books": [
-    {"id": "ddia", "pdf": "Designing Data Intensive Applications.pdf", "sha256": "3480da3ae9a353067c574924e296bee55b63adfb4af43cbb852a98fdd91e0394", "profile": "hermes/data/profiles/ddia.json", "pages": [
+    {"id": "ddia", "pdf": "Designing Data Intensive Applications.pdf", "sha256": "3480da3ae9a353067c574924e296bee55b63adfb4af43cbb852a98fdd91e0394", "pages": [
       {"page": 138, "split": "development", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
       {"page": 139, "split": "development", "figures": [{"caption": "Figure 4-1", "bbox_pt": [69, 50, 435, 358.5], "reading_anchor": {"relation": "before", "text": "Thrift and Protocol Buffers"}}]},
       {"page": 140, "split": "development", "figures": [{"caption": "Figure 4-2", "bbox_pt": [70.7, 240.8, 434.5, 514.0], "reading_anchor": {"relation": "after", "text": "Example 4-1 in that format"}}]},
@@ -11,7 +11,7 @@
       {"page": 223, "split": "holdout", "figures": [{"caption": "Figure 6-1", "bbox_pt": [70.7, 52.1, 433.3, 247.7], "reading_anchor": {"relation": "before", "text": "Partitioning of Key-Value Data"}}]},
       {"page": 224, "split": "holdout", "figures": [{"caption": "Figure 6-2", "bbox_pt": [70.7, 155.1, 433.3, 292.9], "reading_anchor": {"relation": "before", "text": "Ranges of keys are not necessarily"}}]}
     ]},
-    {"id": "toolkit", "pdf": "The Data Warehouse Toolkit, 3rd Edition.pdf", "sha256": "aa7a4d2ebbabdc88769b2fbf2c6b6fb64e617588a721c9da89d195c8d0972f1a", "profile": "hermes/data/profiles/toolkit.json", "pages": [
+    {"id": "toolkit", "pdf": "The Data Warehouse Toolkit, 3rd Edition.pdf", "sha256": "aa7a4d2ebbabdc88769b2fbf2c6b6fb64e617588a721c9da89d195c8d0972f1a", "pages": [
       {"page": 128, "split": "development", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},
       {"page": 131, "split": "development", "figures": [{"caption": "Figure 3-12", "bbox_pt": [149, 119, 518, 326], "reading_anchor": {"relation": "before", "text": "Retail Schema Extensibility"}}, {"caption": "Figure 3-13", "bbox_pt": [149, 369, 488, 532], "reading_anchor": {"relation": "before", "text": "Retail Schema Extensibility"}}]},
       {"page": 132, "split": "development", "figures": [], "note": "Text, footnotes, or headings only. Page furniture is excluded."},

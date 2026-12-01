@@ -1,6 +1,6 @@
 # Hermes roadmap
 
-Hermes converts PDF books to reflowable EPUB 3.3 for Apple Books. The app and its documentation use English. The upload workflow runs locally and applies saved and built-in corrections to matching PDFs.
+Hermes converts PDF books to reflowable EPUB 3.3 for Apple Books. The app and its documentation use English. The upload workflow runs locally, with shared conversion rules and optional user-saved corrections.
 
 | Step | Status | Result |
 | --- | --- | --- |

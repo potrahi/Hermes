@@ -165,7 +165,8 @@ class Handler(BaseHTTPRequestHandler):
             self.file_response(STATIC / file, content_type)
             return
         if path == "/api/jobs":
-            self.json_response({"jobs": self.server.jobs.list(), "ocr_languages": self.server.ocr_languages})
+            self.json_response({"jobs": self.server.jobs.list(), "ocr_languages": self.server.ocr_languages,
+                                "has_layout_model": self.server.crop_detector is not None})
             return
         parts = path.strip("/").split("/")
         if len(parts) >= 3 and parts[:2] == ["api", "jobs"]:
@@ -225,7 +226,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not name.lower().endswith(".pdf"):
                     raise ValueError("The source filename must end in .pdf.")
                 language = self.headers.get("X-OCR-Language", "eng").strip()
-                job = self.server.jobs.submit(name, self.rfile, length, ocr=ocr_language(language) if language else "")
+                artwork_detection = self.headers.get("X-Artwork-Detection", "auto")
+                if artwork_detection not in ("auto", "geometry"):
+                    raise ValueError("Choose automatic or PDF geometry artwork detection.")
+                job = self.server.jobs.submit(name, self.rfile, length, ocr=ocr_language(language) if language else "",
+                                              artwork_detection=artwork_detection)
                 self.json_response(job, HTTPStatus.ACCEPTED)
                 return
             parts = path.strip("/").split("/")

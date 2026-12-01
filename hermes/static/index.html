@@ -32,6 +32,13 @@
                    autocapitalize="off" list="ocr-options">
             <datalist id="ocr-options"></datalist>
             <p class="muted" id="ocr-availability" role="status" hidden></p>
+            <label id="artwork-settings" hidden>
+              Artwork detection
+              <select id="artwork-detection">
+                <option value="auto">Automatic (layout model)</option>
+                <option value="geometry">PDF geometry only</option>
+              </select>
+            </label>
             <p class="error" id="upload-error" role="alert" hidden></p>
             <button type="submit" class="primary" id="submit" disabled>Convert to EPUB</button>
           </div>

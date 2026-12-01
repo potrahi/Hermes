@@ -1,5 +1,4 @@
 import base64
-import json
 import re
 from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
@@ -16,7 +15,7 @@ from .figure_discovery import same_region
 from .footnotes import identify_footnote_rows, separator_rules
 from .front_matter import endorsement_lines, identify_front_matter, quiet_opening_page
 from .inspection import inspect_document, render_pdf_page
-from .layout import CAPTION_PREFIX, caption_key, normalized_heading, roman_number
+from .layout import CAPTION_PREFIX, normalized_heading, roman_number
 from .links import resolve_links
 from .ocr import EPUB_LANGUAGES, SOURCE_IMAGE_STATES, OcrSelection, automatic_selection, recover_page
 from .passages import mark_indented_passages
@@ -25,7 +24,7 @@ from .prose import (
     LIST_MARKER, MONOSPACE, REFERENCE_MARKER, STOP, WORD, Line, Run, append_line, code_block_kind,
     english_words, line_spacing, normalize_prose, page_rows, read_code_row, row_runs, strip_marker,
 )
-from .regions import Region, attach_captions, build_region, contains_center, intersects, parse_regions, read_regions
+from .regions import Region, attach_captions, build_region, contains_center, read_regions
 
 
 REFLOW_CSS = """
@@ -52,7 +51,6 @@ pre.code-block { white-space: pre; overflow-x: auto; overflow-wrap: normal; font
   border-block-start: 1px solid GrayText; margin-block-start: 1.1em; padding-block-start: .45em;
 }
 """
-VERIFIED_PAGES = Path(__file__).with_name("data") / "verified-pages.json"
 PAGE_LABEL = r"(?:\d{1,4}|[ivxlcdm](?:\s*[ivxlcdm]){0,7})"
 FOOTER_TITLE = re.compile(r"[^\W\d_][\w ’'&,:.-]{0,80}")
 RUNNING_LABEL = (r"(?:[a-z ]*(?:contents|index|introduction|glossary|references)"
@@ -76,7 +74,6 @@ class PreviewSource:
     automatic_columns: dict = field(default_factory=dict)
     front_matter: dict = field(default_factory=dict)
     word_neighbors: set = field(default_factory=set)
-    omitted_pages: set = field(default_factory=set)
     automatic_ocr: OcrSelection | None = None
 
 
@@ -86,20 +83,6 @@ def prepare_source(source, poppler_bin, region_file, profile_file, *, ocr="eng")
     report, document, fonts = inspect_document(source, poppler_bin, include_layout=True)
     profile = load_profile(profile_file, report)
     regions = read_regions(region_file, report) if region_file is not None else profile.regions
-    verified = json.loads(VERIFIED_PAGES.read_text(encoding="utf-8")).get(report["source"]["sha256"], {})
-    for page, candidates in parse_regions(verified.get("regions", []), report).items():
-        existing = regions.setdefault(page, [])
-        for region in candidates:
-            if any(intersects(region.box, chosen.box)
-                   or caption_key(region.caption) == caption_key(chosen.caption) for chosen in existing):
-                continue
-            existing.append(region)
-            report.setdefault("verified_crops", []).append({
-                "page": page, "caption": region.caption, "bbox_pt": region.box, "description": region.description,
-                "status": "applied", "unlabelled": region.unlabelled,
-            })
-    if verified.get("omit_pages"):
-        report["omitted_pages"] = verified["omit_pages"]
     metadata = {**report["metadata"], **profile.metadata}
     words = set()
     neighbors = set()
@@ -127,7 +110,7 @@ def prepare_source(source, poppler_bin, region_file, profile_file, *, ocr="eng")
         report["front_matter"] = front_matter
     return PreviewSource(source, poppler_bin, report, pages, fonts, profile, regions, metadata, words,
                          automatic_columns=automatic_columns, front_matter=front_matter, word_neighbors=neighbors,
-                         omitted_pages=set(verified.get("omit_pages", [])), automatic_ocr=automatic)
+                         automatic_ocr=automatic)
 
 
 def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_images=False, skip_pages=(), progress=None):
@@ -145,7 +128,7 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
     blocks = []
     for page in source.pages[start - 1:end]:
         number = int(page.attrib["number"])
-        if number in skip_pages or number in source.omitted_pages:
+        if number in skip_pages:
             continue
         if source.front_matter.get(number) == "back_cover":
             if include_ocr_images:

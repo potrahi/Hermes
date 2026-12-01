@@ -125,6 +125,7 @@ async function refresh() {
     const response = await request("/api/jobs");
     if (number !== activeRefresh) return;
     jobs = response.jobs;
+    byId("artwork-settings").hidden = !response.has_layout_model;
     if (response.ocr_languages) {
       const languages = response.ocr_languages;
       byId("ocr-options").replaceChildren(...languages.map((language) => new Option(language, language)));
@@ -175,6 +176,7 @@ form.addEventListener("submit", async (event) => {
         "Content-Type": "application/pdf",
         "X-Filename": encodeURIComponent(file.name),
         "X-OCR-Language": byId("ocr-language").value.trim(),
+        "X-Artwork-Detection": byId("artwork-settings").hidden ? "auto" : byId("artwork-detection").value,
       },
       body: file,
     });
