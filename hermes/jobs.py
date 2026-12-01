@@ -238,15 +238,15 @@ class Jobs:
             job = self.get(job_id)
             if job is None:
                 return None
-            if job["status"] not in ("failed", "interrupted"):
-                raise ValueError("Only failed or interrupted jobs can be retried.")
+            if job["status"] not in ("failed", "interrupted") and not (job["status"] == "completed" and job.get("ocr_error")):
+                raise ValueError("Only failed, interrupted, or incomplete OCR jobs can be retried.")
             frozen = self.record_path(job_id).with_name("profile.json")
             previous = attempt_directory(self.directory, job) / "profile.json"
             if not frozen.exists() and previous.is_file():
                 write_json(frozen, read_json(previous))
             job = self.update(
                 job, attempt=job["attempt"] + 1, status="queued",
-                stage="Waiting for the conversion worker", percent=0, error=None,
+                stage="Waiting for the conversion worker", percent=0, error=None, ocr_error=None, crop_error=None,
             )
             self.queue.put(job_id)
             return self.public(job)

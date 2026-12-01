@@ -13,6 +13,18 @@ GEOMETRY = {"text_span_count": 0, "width_pt": 600, "height_pt": 400}
 
 
 class OcrTests(unittest.TestCase):
+    def test_missing_language_is_reported_without_rendering_the_scan(self):
+        source = SimpleNamespace(profile=SimpleNamespace(ocr=load_ocr({"pages": [1], "language": "rus"}, 1)),
+                                 regions={}, report={"pages": [GEOMETRY]})
+        with patch("hermes.ocr.tesseract_executable", return_value="tesseract"), \
+                patch("hermes.ocr.installed_languages", return_value=("eng",)), \
+                patch("hermes.ocr.render_pdf_page") as render, self.assertLogs("hermes.ocr", "WARNING"):
+            result, blocks = recover_page(source, 1)
+        self.assertEqual(result["status"], "unavailable")
+        self.assertIn("rus", result["message"])
+        self.assertEqual(blocks, [])
+        render.assert_not_called()
+
     def test_recovers_paragraphs_with_page_coordinates_and_review_flags(self):
         blocks, stats = read_tsv(HEADER + RASTER + (
             '5\t1\t1\t100\t50\t200\t20\t91.2\t"Scanned"\n'

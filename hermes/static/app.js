@@ -25,6 +25,7 @@ const labels = {
 let selectedFile = null;
 let selectedJob = null;
 let jobs = [];
+let ocrLanguages = [];
 let uploading = false;
 let retrying = false;
 let deleting = false;
@@ -56,8 +57,12 @@ async function request(path, options) {
 }
 
 function renderResult(job) {
-  byId("empty-result").hidden = Boolean(job);
   byId("job-result").hidden = !job;
+  const actions = byId("job-actions");
+  if (actions.dataset.jobId !== job?.id) {
+    actions.open = false;
+    actions.dataset.jobId = job?.id ?? "";
+  }
   document.dispatchEvent(new CustomEvent("hermes:selection", { detail: job?.id ?? null }));
   if (!job) return;
   byId("job-name").textContent = job.filename;
@@ -70,17 +75,21 @@ function renderResult(job) {
   showMessage("crop-warning", job.crop_error
     ? `Automatic crop detection stopped. The EPUB is ready. See the review report for crop decisions. ${job.crop_error}`
     : "");
-  showMessage("ocr-warning", job.ocr_error
-    ? `Some scanned pages could not be recognized and were kept as images. ${job.ocr_error}`
+  const incompleteOcr = job.status === "completed" && Boolean(job.ocr_error);
+  showMessage("ocr-warning", incompleteOcr
+    ? "OCR could not finish. The EPUB includes images for the affected pages. See the diagnostic log for details."
     : "");
   const diagnosticLog = byId("diagnostic-log");
   diagnosticLog.hidden = !job.diagnostic_log;
   if (job.diagnostic_log) diagnosticLog.href = job.diagnostic_log;
-  retry.hidden = !["failed", "interrupted"].includes(job.status);
+  retry.hidden = !incompleteOcr && !["failed", "interrupted"].includes(job.status);
+  retry.textContent = incompleteOcr ? "Retry OCR" : "Retry conversion";
   retry.disabled = retrying;
   deleteConversion.hidden = ["queued", "running"].includes(job.status);
   deleteConversion.disabled = deleting;
+  actions.hidden = deleteConversion.hidden && !job.diagnostic_log && !job.downloads;
   byId("downloads").hidden = !job.downloads;
+  downloads.epub.hidden = !job.downloads;
   for (const [key, link] of Object.entries(downloads)) {
     if (job.downloads) link.href = job.downloads[key];
     else link.removeAttribute("href");
@@ -88,7 +97,8 @@ function renderResult(job) {
 }
 
 function renderJobs() {
-  const job = jobs.find((item) => item.id === selectedJob) || jobs[0];
+  const job = jobs.find((item) => item.id === selectedJob)
+    || jobs.find((item) => ["queued", "running"].includes(item.status));
   selectedJob = job?.id ?? null;
   renderResult(job);
   byId("empty-history").hidden = jobs.length > 0;
@@ -127,9 +137,10 @@ async function refresh() {
     jobs = response.jobs;
     byId("artwork-settings").hidden = !response.has_layout_model;
     if (response.ocr_languages) {
-      const languages = response.ocr_languages;
-      byId("ocr-options").replaceChildren(...languages.map((language) => new Option(language, language)));
-      showMessage("ocr-availability", languages.length ? "" : "No OCR languages detected. Scanned pages will stay as images.");
+      ocrLanguages = response.ocr_languages;
+      const names = { eng: "English", rus: "Russian", deu: "German" };
+      byId("ocr-options").replaceChildren(...ocrLanguages.map((code) => new Option(names[code] || code, code)));
+      showMessage("ocr-availability", ocrLanguages.length ? "" : "No OCR languages detected. Scanned pages will stay as images.");
     }
     renderJobs();
     showMessage("connection-error", "");
@@ -164,6 +175,15 @@ dropZone.addEventListener("drop", (event) => {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!selectedFile || uploading) return;
+  const language = byId("ocr-language").value.trim();
+  const missing = language && ocrLanguages.length
+    ? language.split("+").filter((code) => !ocrLanguages.includes(code)) : [];
+  if (missing.length) {
+    showMessage("upload-error", `OCR language data is missing for ${missing.join(", ")}. Choose an available language.`);
+    byId("conversion-options").open = true;
+    byId("ocr-language").focus();
+    return;
+  }
   const file = selectedFile;
   uploading = true;
   submit.disabled = true;
@@ -175,7 +195,7 @@ form.addEventListener("submit", async (event) => {
       headers: {
         "Content-Type": "application/pdf",
         "X-Filename": encodeURIComponent(file.name),
-        "X-OCR-Language": byId("ocr-language").value.trim(),
+        "X-OCR-Language": language,
         "X-Artwork-Detection": byId("artwork-settings").hidden ? "auto" : byId("artwork-detection").value,
       },
       body: file,

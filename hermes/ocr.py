@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from statistics import mean
 
@@ -26,6 +27,7 @@ PRINTED_FOLIO = re.compile(r"[1-9]\d{0,3}")
 EPUB_LANGUAGES = {"eng": "en", "deu": "de", "rus": "ru", "ces": "cs", "fra": "fr", "spa": "es",
                   "ita": "it", "por": "pt", "pol": "pl", "ukr": "uk"}
 PORTABLE_TESSERACT = Path(__file__).resolve().parents[1] / "tools" / "tesseract" / "tesseract.exe"
+PROJECT_TESSDATA = PORTABLE_TESSERACT.parent.parent / "tessdata"
 
 
 @dataclass(frozen=True)
@@ -83,13 +85,30 @@ def tesseract_executable():
 def available_languages():
     if not (executable := tesseract_executable()):
         return []
+    return list(installed_languages(executable))
+
+
+def tesseract_environment():
+    if not os.environ.get("TESSDATA_PREFIX") and (PROJECT_TESSDATA / "rus.traineddata").is_file():
+        return {**os.environ, "TESSDATA_PREFIX": str(PROJECT_TESSDATA)}
+    return None
+
+
+@lru_cache(maxsize=4)
+def installed_languages(executable):
     try:
-        result = subprocess.run([executable, "--list-langs"], capture_output=True, check=True, timeout=5)
-        return sorted(line for line in result.stdout.decode("utf-8").splitlines()
-                      if LANGUAGE.fullmatch(line) and line != "osd")
+        result = subprocess.run([executable, "--list-langs"], capture_output=True, check=True, timeout=10,
+                                env=tesseract_environment())
+        return tuple(sorted(line for line in result.stdout.decode("utf-8").splitlines()
+                            if LANGUAGE.fullmatch(line) and line != "osd"))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         LOGGER.warning("Could not check installed Tesseract languages: %s", error)
-        return []
+        return ()
+
+
+def missing_language_error(language, available):
+    missing = [code for code in language.split("+") if code not in available]
+    return f"OCR language data is missing for {', '.join(missing)}. Install it or choose an available language." if missing else ""
 
 
 def read_tsv(data, page, geometry, *, automatic=False):
@@ -163,7 +182,8 @@ def recognize(executable, image, language, *, detect_orientation=False):
     args = [executable, "stdin", "stdout", "-l", language]
     if detect_orientation:
         args.extend(("--psm", "1"))
-    process = subprocess.run([*args, "tsv"], input=image, capture_output=True, timeout=OCR_TIMEOUT)
+    process = subprocess.run([*args, "-c", "tessedit_create_tsv=1"], input=image, capture_output=True, timeout=OCR_TIMEOUT,
+                             env=tesseract_environment())
     if process.returncode:
         detail = process.stderr.decode("utf-8", errors="replace").strip()
         raise ValueError(detail or f"Tesseract exited with code {process.returncode}.")
@@ -189,6 +209,8 @@ def recover_page(source, page):
         result["status"] = "blank"
     elif (executable := tesseract_executable()) is None:
         result.update(status="unavailable", message="Tesseract was not found. Install it or add it to PATH.")
+    elif (available := installed_languages(executable)) and (message := missing_language_error(settings.language, available)):
+        result.update(status="unavailable", message=message)
     else:
         try:
             image = render_pdf_page(source.source, page, source.poppler_bin, scale=2800)

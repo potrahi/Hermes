@@ -13,7 +13,7 @@ from zipfile import ZipFile
 from .crop_detection import CropDetector
 from .inspection import poppler_directory, poppler_executable
 from .jobs import ARTIFACTS, Jobs, attempt_directory, diagnostic_log, read_json
-from .ocr import available_languages, ocr_language
+from .ocr import available_languages, missing_language_error, ocr_language
 from .profiles import BLOCK_ID
 from .web_review import converted_block, converted_page_text, review_items, source_image, suggest_crop
 
@@ -226,10 +226,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not name.lower().endswith(".pdf"):
                     raise ValueError("The source filename must end in .pdf.")
                 language = self.headers.get("X-OCR-Language", "eng").strip()
+                if language:
+                    ocr_language(language)
+                    if self.server.ocr_languages and (message := missing_language_error(language, self.server.ocr_languages)):
+                        raise ValueError(message)
                 artwork_detection = self.headers.get("X-Artwork-Detection", "auto")
                 if artwork_detection not in ("auto", "geometry"):
                     raise ValueError("Choose automatic or PDF geometry artwork detection.")
-                job = self.server.jobs.submit(name, self.rfile, length, ocr=ocr_language(language) if language else "",
+                job = self.server.jobs.submit(name, self.rfile, length, ocr=language,
                                               artwork_detection=artwork_detection)
                 self.json_response(job, HTTPStatus.ACCEPTED)
                 return

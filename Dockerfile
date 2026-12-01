@@ -1,7 +1,7 @@
 FROM python:3.13-slim-trixie
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-ARG OCR_LANGUAGES="eng"
+ARG OCR_LANGUAGES="eng rus"
 RUN set -eu; \
     apt-get update; \
     set -- poppler-utils tesseract-ocr; \

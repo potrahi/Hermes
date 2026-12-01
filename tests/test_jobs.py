@@ -12,6 +12,28 @@ from hermes.jobs import ARTIFACTS, Jobs, read_json, write_json
 
 
 class JobTests(unittest.TestCase):
+    def test_completed_book_with_ocr_error_can_be_retried_from_saved_upload(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            job_id = "a" * 32
+            attempt = root / job_id / "attempt-1"
+            attempt.mkdir(parents=True)
+            (attempt / "book.epub").write_bytes(b"first EPUB")
+            source = attempt.parent / "source.pdf"
+            source.write_bytes(b"%PDF-1.4")
+            jobs = Jobs(root, None, root)
+            try:
+                jobs.update({"id": job_id}, status="completed", attempt=1, ocr="rus", ocr_error="Missing rus")
+                with patch.object(jobs.queue, "put") as enqueue:
+                    retried = jobs.retry(job_id)
+                    enqueue.assert_called_once_with(job_id)
+                self.assertEqual((retried["status"], retried["attempt"], retried["ocr"]), ("queued", 2, "rus"))
+                self.assertIsNone(retried["ocr_error"])
+                self.assertEqual(jobs.source_path(retried).read_bytes(), b"%PDF-1.4")
+                self.assertEqual((attempt / "book.epub").read_bytes(), b"first EPUB")
+            finally:
+                jobs.close()
+
     def test_concurrent_revisions_merge_distinct_corrections_to_the_same_pdf(self):
         labels = ("Figure 1-1", "Figure 1-2")
         original = "a" * 32

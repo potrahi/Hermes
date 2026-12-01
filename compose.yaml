@@ -3,7 +3,7 @@ services:
     build:
       context: .
       args:
-        OCR_LANGUAGES: "${HERMES_OCR_LANGUAGES:-eng}"
+        OCR_LANGUAGES: "${HERMES_OCR_LANGUAGES:-eng rus}"
     command: ["--workers", "${HERMES_WORKERS:-1}", "--browser-port", "${HERMES_PORT:-8765}"]
     ports:
       - "127.0.0.1:${HERMES_PORT:-8765}:8765"

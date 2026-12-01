@@ -29,13 +29,13 @@ Open [Hermes](http://127.0.0.1:8765/). Keep the terminal open and press Ctrl+C t
 
 Jobs are stored in `output/web-jobs/`, and saved book corrections in `output/web-jobs/book-profiles/`. Back up that profiles directory if you want to take your saved corrections to another installation. Hermes can reuse them when you upload the same PDF.
 
-The default conversion uses the same layout rules for every book. When the layout model is installed, **Artwork detection** lets you choose between model-assisted detection and **PDF geometry only** for any upload. The CLI equivalent is `--geometry-only` on a full export. Use browser review to save your own crop corrections. To apply an existing custom profile explicitly, use `--profile` on the CLI or start the browser server with `--profiles-dir`.
+The default conversion uses the same layout rules for every book. Open **Conversion options** to set the scan language and, when the layout model is installed, choose how to find artwork. Open **More actions** for review, reports, and deletion. **Recent conversions** opens the saved history. To apply a custom profile explicitly, use `--profile` on the CLI or start the browser server with `--profiles-dir`. The CLI equivalent of **PDF geometry only** is `--geometry-only` on a full export.
 
 ## Scanned books
 
-Install [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) and the language data for your books. On Windows, use an installer linked by the Tesseract project and add it to PATH if installed outside the default location. On macOS, use `brew install tesseract` and `brew install tesseract-lang` for additional languages. On Debian or Ubuntu, use `sudo apt install tesseract-ocr tesseract-ocr-eng` and install other language packages as needed, for example `tesseract-ocr-deu`.
+Install [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) and the language data for your books. On Windows, use an installer linked by the Tesseract project and add it to PATH if installed outside the default location. Run Hermes setup again to add Russian data under `tools/tessdata/` if the Tesseract installation lacks it. On macOS, use `brew install tesseract` and `brew install tesseract-lang` for additional languages. On Debian or Ubuntu, use `sudo apt install tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus`.
 
-Hermes checks pages without extractable text and scans whose only native text is a page number when PDFium is available. It reflows readable OCR paragraphs and keeps a page image when recognition is unavailable or inconclusive. Use the **Scan language** field for a code such as `eng`, `deu`, or `eng+deu`. Run `tesseract --list-langs` to see the installed choices. An empty field disables automatic OCR. The CLI equivalents are `--ocr-language deu` and `--no-ocr`. Existing per-book OCR profiles still take precedence.
+Hermes checks pages without extractable text and scans whose only native text is a page number when PDFium is available. It reflows readable OCR paragraphs and keeps a page image when recognition is unavailable or inconclusive. In **Conversion options**, use a code such as `eng`, `rus`, or `eng+rus`. An empty field disables automatic OCR. The CLI equivalents are `--ocr-language rus` and `--no-ocr`. Existing per-book OCR profiles still take precedence. After installing missing language data, restart Hermes and use **Retry OCR** to reuse the uploaded PDF.
 
 ## Parallel conversions
 
@@ -61,7 +61,7 @@ Open [Hermes](http://127.0.0.1:8765/) on the Docker host. From another computer,
 ssh -N -L 8765:127.0.0.1:8765 your-user@your-pi
 ```
 
-The app publishes only the host's loopback port and uses one Hermes service. If 8765 is already in use, set `HERMES_PORT=18765` in the Compose `.env` file and use that port in the browser and at both ends of the SSH tunnel. The image includes English OCR. Set `HERMES_OCR_LANGUAGES=eng deu` or similar in `.env` and rebuild to add language packages. Set `HERMES_WORKERS=2` to opt into two workers.
+The app publishes only the host's loopback port and uses one Hermes service. If 8765 is already in use, set `HERMES_PORT=18765` in the Compose `.env` file and use that port in the browser and at both ends of the SSH tunnel. The image includes English and Russian OCR. Set `HERMES_OCR_LANGUAGES="eng rus deu"` in `.env` and rebuild to add German. Set `HERMES_WORKERS=2` to opt into two workers.
 
 The container includes basic figure recovery from PDF geometry and manual crop review. PP-DocLayout-S remains optional in the native setup. The container has been tested on AMD64 and ARM64 under emulation. Physical Raspberry Pi measurements are pending.
 

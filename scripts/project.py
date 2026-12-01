@@ -35,6 +35,10 @@ DICTIONARY_HASHES = {
     "cmudict.dict": "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22",
     "LICENSE": "bd4ce8e44170a5f9f481310ca85c51de3c4f851a65e679b40e603b143bd3542a",
 }
+TESSDATA = ROOT / "tools" / "tessdata"
+RUSSIAN_OCR_HASHES = {
+    "rus.traineddata": "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225",
+}
 
 
 def sha256(path):
@@ -120,10 +124,32 @@ def install_dictionary():
                   DICTIONARY_HASHES)
 
 
+def install_russian_ocr():
+    if not WINDOWS or os.environ.get("TESSDATA_PREFIX"):
+        return
+    installed = shutil.which("tesseract")
+    candidates = [ROOT / "tools/tesseract/tesseract.exe",
+                  Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tesseract-OCR/tesseract.exe"]
+    engine = Path(installed) if installed else next((path for path in candidates if path.is_file()), None)
+    if engine is None:
+        return
+    source = engine.parent / "tessdata"
+    if not source.is_dir() or (source / "rus.traineddata").is_file() and not TESSDATA.is_dir():
+        return
+    TESSDATA.mkdir(parents=True, exist_ok=True)
+    for data in source.glob("*.traineddata"):
+        destination = TESSDATA / data.name
+        if not destination.exists():
+            shutil.copyfile(data, destination)
+    install_files(TESSDATA, "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0",
+                  RUSSIAN_OCR_HASHES)
+
+
 def setup(skip_crop_model, *, model_only=False):
     if not model_only:
         ensure_poppler()
         install_dictionary()
+        install_russian_ocr()
     if not PYTHON.is_file():
         venv.EnvBuilder().create(ENVIRONMENT)
     if not skip_crop_model:

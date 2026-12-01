@@ -15,10 +15,8 @@
   </header>
   <main class="shell">
     <h1>Convert PDF to EPUB</h1>
-    <p class="intro">Create a reflowable ebook from a technical PDF.</p>
     <div class="workspace">
-      <section class="card" aria-labelledby="source-heading">
-        <h2 id="source-heading">Source PDF</h2>
+      <section class="card" aria-label="Source PDF">
         <form id="convert-form">
           <input type="file" id="source-file" class="visually-hidden" accept="application/pdf,.pdf">
           <label class="drop-zone" id="drop-zone" for="source-file">
@@ -27,47 +25,55 @@
             <span id="file-hint">or drop one here</span>
           </label>
           <div class="form-actions">
-            <label for="ocr-language">Scan language (Tesseract code, leave blank to disable automatic OCR)</label>
-            <input id="ocr-language" type="text" value="eng" maxlength="80" spellcheck="false"
-                   autocapitalize="off" list="ocr-options">
-            <datalist id="ocr-options"></datalist>
-            <p class="muted" id="ocr-availability" role="status" hidden></p>
-            <label id="artwork-settings" hidden>
-              Artwork detection
-              <select id="artwork-detection">
-                <option value="auto">Automatic (layout model)</option>
-                <option value="geometry">PDF geometry only</option>
-              </select>
-            </label>
             <p class="error" id="upload-error" role="alert" hidden></p>
             <button type="submit" class="primary" id="submit" disabled>Convert to EPUB</button>
           </div>
+          <details class="disclosure" id="conversion-options">
+            <summary>Conversion options</summary>
+            <div class="option-fields">
+              <label for="ocr-language">Scan language</label>
+              <input id="ocr-language" type="text" value="eng" maxlength="80" spellcheck="false"
+                     autocapitalize="off" list="ocr-options" aria-describedby="ocr-hint">
+              <datalist id="ocr-options"></datalist>
+              <p class="muted" id="ocr-hint">Use a language code such as eng or rus. Leave blank to keep scans as images.</p>
+              <p class="muted" id="ocr-availability" role="status" hidden></p>
+              <label id="artwork-settings" hidden>
+                Artwork detection
+                <select id="artwork-detection">
+                  <option value="auto">Automatic (layout model)</option>
+                  <option value="geometry">PDF geometry only</option>
+                </select>
+              </label>
+            </div>
+          </details>
         </form>
       </section>
-      <section class="card result" aria-labelledby="result-heading">
-        <h2 id="result-heading">Conversion</h2>
-        <p id="empty-result" class="muted">Choose a PDF to start a conversion.</p>
-        <div id="job-result" hidden>
+      <section class="card result" id="job-result" aria-label="Conversion" hidden>
           <h3 id="job-name"></h3>
           <p id="job-revision" class="muted" hidden>Revised conversion</p>
           <p id="job-stage" role="status"></p>
-          <label for="job-progress" class="visually-hidden">Conversion progress</label>
-          <progress id="job-progress" max="100" value="0"></progress>
+          <progress id="job-progress" aria-label="Conversion progress" max="100" value="0"></progress>
           <p id="job-error" class="error" hidden></p>
-          <p id="crop-warning" class="error" role="status" hidden></p>
           <p id="ocr-warning" class="error" role="status" hidden></p>
-          <a id="diagnostic-log" class="secondary" hidden download>Download diagnostic log</a>
-          <button type="button" id="retry" class="secondary" hidden>Retry conversion</button>
-          <div id="downloads" class="downloads" hidden>
-            <a class="primary download" id="download-epub">Download EPUB</a>
-            <a id="download-analysis">PDF analysis</a>
-            <a id="download-review">Review report</a>
-            <button type="button" id="open-review" class="secondary">Review crops</button>
-            <button type="button" id="open-layout-review" class="secondary">Review layout</button>
+          <div class="downloads">
+            <a class="primary download" id="download-epub" hidden>Download EPUB</a>
+            <button type="button" id="retry" class="secondary" hidden>Retry conversion</button>
           </div>
-          <button type="button" id="delete-conversion" class="secondary danger" hidden>Delete conversion</button>
-          <p id="delete-error" class="error" role="alert" hidden></p>
-        </div>
+          <details class="disclosure" id="job-actions" hidden>
+            <summary>More actions</summary>
+            <p id="crop-warning" class="error" role="status" hidden></p>
+            <div id="downloads" class="downloads" hidden>
+              <button type="button" id="open-review" class="secondary">Review crops</button>
+              <button type="button" id="open-layout-review" class="secondary">Review layout</button>
+              <a id="download-analysis">PDF analysis</a>
+              <a id="download-review">Review report</a>
+            </div>
+            <div class="downloads">
+              <a id="diagnostic-log" hidden download>Download diagnostic log</a>
+              <button type="button" id="delete-conversion" class="secondary danger" hidden>Delete conversion</button>
+            </div>
+            <p id="delete-error" class="error" role="alert" hidden></p>
+          </details>
       </section>
     </div>
     <section class="card review-panel" id="figure-review" aria-labelledby="figure-review-heading" hidden>
@@ -144,12 +150,12 @@
         <button type="button" id="accept-layout-review" class="primary" disabled>Mark reviewed</button>
       </div>
     </section>
-    <section class="history" aria-labelledby="history-heading">
-      <h2 id="history-heading">Recent conversions</h2>
+    <details class="disclosure history">
+      <summary>Recent conversions</summary>
       <p id="empty-history" class="muted">No conversions yet.</p>
       <ul id="jobs" class="jobs"></ul>
-      <p id="connection-error" class="error" role="status" hidden></p>
-    </section>
+    </details>
+    <p id="connection-error" class="error" role="status" hidden></p>
   </main>
 </body>
 </html>

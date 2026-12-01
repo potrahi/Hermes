@@ -7,3 +7,4 @@ __pycache__/
 /models/
 /tools/poppler/
 /tools/tesseract/
+/tools/tessdata/
