@@ -16,7 +16,7 @@ def read_sections(archive, crops, reference_pages):
     package = ElementTree.fromstring(archive.read("EPUB/package.opf"))
     manifest = {item.get("id"): item.get("href") for item in package.findall("./{*}manifest/{*}item")}
     blocks = defaultdict(list)
-    figure_ids, original_pages = set(), set()
+    figure_ids, page_images = set(), set()
     names = set(archive.namelist())
     for item in package.findall("./{*}spine/{*}itemref"):
         section = manifest[item.get("idref")]
@@ -25,11 +25,10 @@ def read_sections(archive, crops, reference_pages):
         document = ElementTree.fromstring(archive.read(f"EPUB/{section}"))
         for element in document.iter():
             kind = element.tag.rsplit("}", 1)[-1]
-            if kind == "a" or kind == "img":
-                original = element.get("href", "") if kind == "a" else element.get("src", "")
-                prefix = "source-" if kind == "a" else "images/source-"
-                if original.startswith(prefix) and f"EPUB/{original}" in names:
-                    original_pages.add(int(original[len(prefix):].split(".", 1)[0]))
+            if kind == "img":
+                source = element.get("src", "")
+                if source.startswith("images/source-") and f"EPUB/{source}" in names:
+                    page_images.add(int(source.removeprefix("images/source-").split(".", 1)[0]))
             if kind == "figure" and element.get("id") and element.get("class") != "equation":
                 identifier = element.get("id")
                 image = element.find("{*}img")
@@ -40,7 +39,7 @@ def read_sections(archive, crops, reference_pages):
                         figure_ids.add(identifier)
                     continue
                 if identifier not in crops:
-                    raise ValueError(f"Figure {identifier} is absent from the automatic crop report.")
+                    raise ValueError(f"Figure {identifier} is absent from the crop report.")
                 figure_ids.add(identifier)
                 crop = crops[identifier]
                 if crop["page"] in reference_pages:
@@ -54,7 +53,7 @@ def read_sections(archive, crops, reference_pages):
                 pages = {int(number) for number in element.get("data-pdf-pages").split(",")}
                 for page in pages & reference_pages:
                     blocks[page].append({"kind": "text", "runs": [Run("".join(element.itertext()))]})
-    return blocks, figure_ids, original_pages
+    return blocks, figure_ids, page_images
 
 
 def score_export(book, directory):
@@ -67,7 +66,7 @@ def score_export(book, directory):
         raise ValueError(automatic["error"])
     crops = {}
     decisions = defaultdict(dict)
-    for crop in automatic["items"]:
+    for crop in (*automatic["items"], *report.get("verified_crops", ())):
         page = crop["page"]
         decisions[page][crop["caption"]] = crop
         if crop["status"] == "applied":
@@ -75,7 +74,7 @@ def score_export(book, directory):
             identifier = f"p{page}-{round(left * 100)}-{round(top * 100)}"
             crops[identifier] = crop
     with ZipFile(path.with_suffix(".epub")) as archive:
-        blocks, figure_ids, original_pages = read_sections(archive, crops, {case["page"] for case in book["pages"]})
+        blocks, figure_ids, page_images = read_sections(archive, crops, {case["page"] for case in book["pages"]})
     cases = []
     totals = Counter()
     for case in book["pages"]:
@@ -83,8 +82,8 @@ def score_export(book, directory):
         figures, extras, counts = score_page(blocks[page], case, decisions[page])
         for figure in figures:
             if figure["status"] == "missing":
-                figure["source_page_available"] = page in original_pages
-                totals["source_fallbacks"] += page in original_pages
+                figure["page_image_available"] = page in page_images
+                totals["page_image_fallbacks"] += page in page_images
         totals.update(counts)
         cases.append({"page": page, "split": case["split"], "figures": figures, "extras": extras})
     return {

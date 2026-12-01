@@ -11,8 +11,8 @@ from hermes.preview import prepare_source, reconstruct_preview
 from hermes.regions import attach_captions
 
 
-ROOT = Path(__file__).resolve().parent.parent
-REFERENCE = ROOT / "benchmarks/figures/reference.json"
+ROOT = Path(__file__).resolve().parents[2]
+REFERENCE = Path(__file__).with_name("figures") / "reference.json"
 
 
 def overlap(actual, expected):

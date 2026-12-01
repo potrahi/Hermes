@@ -52,7 +52,7 @@ pre.code-block { white-space: pre; overflow-x: auto; overflow-wrap: normal; font
   border-block-start: 1px solid GrayText; margin-block-start: 1.1em; padding-block-start: .45em;
 }
 """
-VERIFIED_PAGES = Path(__file__).resolve().parents[1] / "benchmarks" / "verified-pages.json"
+VERIFIED_PAGES = Path(__file__).with_name("data") / "verified-pages.json"
 PAGE_LABEL = r"(?:\d{1,4}|[ivxlcdm](?:\s*[ivxlcdm]){0,7})"
 FOOTER_TITLE = re.compile(r"[^\W\d_][\w ’'&,:.-]{0,80}")
 RUNNING_LABEL = (r"(?:[a-z ]*(?:contents|index|introduction|glossary|references)"

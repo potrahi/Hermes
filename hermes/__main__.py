@@ -36,7 +36,7 @@ def main():
                      help="Listen address. Use 0.0.0.0 inside a container with a loopback-only published port.")
     web.add_argument("--browser-port", type=int, help="Published loopback port if different from --port.")
     web.add_argument("--jobs-dir", type=Path, default=Path("output/web-jobs"))
-    web.add_argument("--profiles-dir", type=Path, default=Path(__file__).resolve().parent.parent / "benchmarks/profiles")
+    web.add_argument("--profiles-dir", type=Path, default=Path(__file__).with_name("data") / "profiles")
     mode = export.add_mutually_exclusive_group(required=True)
     mode.add_argument("--pages", nargs=2, type=int, metavar=("START", "END"))
     mode.add_argument("--full", action="store_true", help="Export the complete PDF with chapter navigation.")

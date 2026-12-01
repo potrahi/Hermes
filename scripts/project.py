@@ -115,11 +115,15 @@ def crop_supported(python_info):
     )
 
 
+def install_dictionary():
+    install_files(DICTIONARY, f"https://raw.githubusercontent.com/cmusphinx/cmudict/{DICTIONARY_REVISION}",
+                  DICTIONARY_HASHES)
+
+
 def setup(skip_crop_model, *, model_only=False):
     if not model_only:
         ensure_poppler()
-        install_files(DICTIONARY, f"https://raw.githubusercontent.com/cmusphinx/cmudict/{DICTIONARY_REVISION}",
-                      DICTIONARY_HASHES)
+        install_dictionary()
     if not PYTHON.is_file():
         venv.EnvBuilder().create(ENVIRONMENT)
     if not skip_crop_model:

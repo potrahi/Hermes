@@ -43,7 +43,7 @@ The server runs one conversion at a time by default. To run up to two, start it 
 python scripts/project.py serve --workers 2
 ```
 
-Each running book can use its own crop model and OCR subprocess. Use one worker on a small device. See [the queue benchmark](BENCHMARKS.md#ocr-book-layout-and-queue-coverage) for the time and memory measurements.
+Each running book can use its own crop model and OCR subprocess. Use one worker on a small device. See [the queue measurements](tests/quality/README.md#queue-and-platform-results).
 
 ## Docker and Raspberry Pi
 
@@ -75,4 +75,10 @@ The container includes basic figure recovery from PDF geometry and manual crop r
 - If port 8765 is already in use, open the existing Hermes window or add `--port 8766` to the launch command and open that port.
 - If a conversion fails, use **Download diagnostic log** in its result. Choose **Retry conversion** for a failed or interrupted job.
 
-See [PLAN.md](PLAN.md) and [BENCHMARKS.md](BENCHMARKS.md) for the development plan and validation history.
+## Project layout
+
+- `hermes/` contains the converter, browser app, and built-in book corrections. Corrections under `hermes/data/` apply only when the PDF fingerprint matches. The web app also keeps local corrections under `output/web-jobs/book-profiles/`.
+- `scripts/project.py` sets up and launches the native app.
+- `tests/` contains unit tests and [optional conversion checks](tests/quality/README.md). These files stay outside the Docker image.
+
+See [PLAN.md](PLAN.md) for the remaining device checks.
