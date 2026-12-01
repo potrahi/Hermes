@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--local-profiles", required=True, type=Path)
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--crop-model", type=Path)
+    parser.add_argument("--ocr", default="eng")
     args = parser.parse_args()
 
     def progress(stage, percent, **details):
@@ -34,12 +35,15 @@ def main():
         book = build_book(
             args.source, poppler_bin=args.poppler_bin, profile_file=profile, progress=progress,
             crop_detector=CropDetector(args.crop_model) if args.crop_model else None,
+            ocr=args.ocr or None,
         )
         book["source"]["filename"] = args.filename
         if "title" not in book["metadata"]:
             book["title"] = Path(args.filename).stem
         crop_error = book["review"].get("automatic_crops", {}).get("error")
-        progress("Packaging EPUB", 95, crop_error=crop_error)
+        ocr_error = next((row["message"] for row in book["review"].get("ocr", [])
+                          if row["status"] in ("unavailable", "failed")), None)
+        progress("Packaging EPUB", 95, crop_error=crop_error, ocr_error=ocr_error)
         write_book_epub(book, args.attempt / "book.epub")
         write_json(args.attempt / "analysis.json", book["analysis"])
         write_json(args.attempt / "review.json", book["review"])

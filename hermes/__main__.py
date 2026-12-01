@@ -1,5 +1,6 @@
 import argparse
 import json
+import signal
 import sys
 from pathlib import Path
 from xml.etree.ElementTree import ParseError
@@ -8,7 +9,12 @@ from .book import build_book
 from .crop_detection import CropDetector, configured_crop_model
 from .epub import write_book_epub, write_epub
 from .inspection import inspect_pdf
+from .ocr import ocr_language
 from .preview import build_preview, render_preview, serialize_preview
+
+
+def stop_server(_signal, _frame):
+    raise KeyboardInterrupt
 
 
 def main():
@@ -25,6 +31,10 @@ def main():
     export.add_argument("--review-output", type=Path, help="Write the complete book's review report as JSON.")
     web = commands.add_parser("serve", help="Start the local browser interface.")
     web.add_argument("--port", type=int, default=8765, help="Loopback port (default: 8765).")
+    web.add_argument("--workers", type=int, choices=(1, 2), default=1, help="Concurrent conversion jobs.")
+    web.add_argument("--bind", choices=("127.0.0.1", "0.0.0.0"), default="127.0.0.1",
+                     help="Listen address. Use 0.0.0.0 inside a container with a loopback-only published port.")
+    web.add_argument("--browser-port", type=int, help="Published loopback port if different from --port.")
     web.add_argument("--jobs-dir", type=Path, default=Path("output/web-jobs"))
     web.add_argument("--profiles-dir", type=Path, default=Path(__file__).resolve().parent.parent / "benchmarks/profiles")
     mode = export.add_mutually_exclusive_group(required=True)
@@ -34,6 +44,8 @@ def main():
         command.add_argument("--crop-model", type=Path, help="Local PP-DocLayout-S directory for automatic figure crops.")
     for command in (preview, export):
         command.add_argument("pdf", type=Path, help="Source PDF path.")
+        command.add_argument("--ocr-language", type=ocr_language, default="eng", help="Tesseract language code(s).")
+        command.add_argument("--no-ocr", action="store_true", help="Disable automatic OCR.")
         corrections = command.add_mutually_exclusive_group()
         corrections.add_argument("--regions", type=Path, help="Use reviewed grids and figures from a JSON file.")
         corrections.add_argument("--profile", type=Path, help="Apply a fingerprinted book profile from a JSON file.")
@@ -47,8 +59,15 @@ def main():
             from .web import serve
             if not 0 <= arguments.port <= 65535:
                 raise ValueError("The port must be between 0 and 65535.")
-            serve(arguments.port, arguments.jobs_dir, arguments.poppler_bin, arguments.profiles_dir.resolve(),
-                  configured_crop_model(arguments.crop_model))
+            if arguments.browser_port is not None and not 1 <= arguments.browser_port <= 65535:
+                raise ValueError("The browser port must be between 1 and 65535.")
+            previous = signal.signal(signal.SIGTERM, stop_server)
+            try:
+                serve(arguments.port, arguments.jobs_dir, arguments.poppler_bin, arguments.profiles_dir.resolve(),
+                      configured_crop_model(arguments.crop_model), workers=arguments.workers,
+                      bind=arguments.bind, browser_port=arguments.browser_port)
+            finally:
+                signal.signal(signal.SIGTERM, previous)
             return
         if arguments.command == "inspect":
             report = inspect_pdf(arguments.pdf, arguments.poppler_bin, include_layout=arguments.layout)
@@ -69,6 +88,7 @@ def main():
                         arguments.pdf, poppler_bin=arguments.poppler_bin,
                         region_file=arguments.regions, profile_file=arguments.profile,
                         crop_detector=CropDetector(crop_model) if crop_model else None,
+                        ocr=None if arguments.no_ocr else arguments.ocr_language,
                     )
                     write_book_epub(book, arguments.output)
                     if arguments.review_output:
@@ -79,6 +99,7 @@ def main():
             report = build_preview(
                 arguments.pdf, *arguments.pages, poppler_bin=arguments.poppler_bin,
                 region_file=arguments.regions, profile_file=arguments.profile,
+                ocr=None if arguments.no_ocr else arguments.ocr_language,
             )
             if arguments.command == "export":
                 write_epub(report, arguments.output)

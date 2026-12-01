@@ -45,7 +45,7 @@ def layout_items(report, profile):
     return [
         item for item in report.get("review_report", {}).get("unresolved", [])
         if item["flag"] not in ("caption_not_matched", "ambiguous_line_end_hyphen")
-        and not (item.get("source_regions") and all(
+        and not (item["flag"] != "ocr_text_needs_review" and item.get("source_regions") and all(
             quiet_opening_page(region["page"], report.get("page_count", 0)) for region in item["source_regions"]
         ))
         and (item["block_id"], item["flag"]) not in accepted

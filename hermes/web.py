@@ -13,6 +13,7 @@ from zipfile import ZipFile
 from .crop_detection import CropDetector
 from .inspection import poppler_directory, poppler_executable
 from .jobs import ARTIFACTS, Jobs, attempt_directory, diagnostic_log, read_json
+from .ocr import available_languages, ocr_language
 from .profiles import BLOCK_ID
 from .web_review import converted_block, converted_page_text, review_items, source_image, suggest_crop
 
@@ -34,11 +35,18 @@ class LocalServer(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         LOGGER.exception("Unhandled request error")
 
-    def __init__(self, port, jobs_dir, poppler_bin, profiles, crop_model=None):
+    def __init__(self, port, jobs_dir, poppler_bin, profiles, crop_model=None, *, workers=1,
+                 bind="127.0.0.1", browser_port=None):
         self.crop_detector = CropDetector(crop_model) if crop_model else None
-        super().__init__(("127.0.0.1", port), Handler)
+        self.ocr_languages = available_languages()
+        super().__init__((bind, port), Handler)
+        self.allowed_hosts = {f"{host}:{number}" for host in ("127.0.0.1", "localhost")
+                              for number in (self.server_port, browser_port) if number is not None}
+        if 80 in (self.server_port, browser_port):
+            self.allowed_hosts.update(("127.0.0.1", "localhost"))
         try:
-            self.jobs = Jobs(jobs_dir, poppler_bin, profiles, self.crop_detector.directory if self.crop_detector else None)
+            self.jobs = Jobs(jobs_dir, poppler_bin, profiles,
+                             self.crop_detector.directory if self.crop_detector else None, workers=workers)
         except Exception:
             self.server_close()
             raise
@@ -55,12 +63,8 @@ class Handler(BaseHTTPRequestHandler):
         LOGGER.warning(format, *args)
 
     def local_request(self):
-        port = self.server.server_port
-        allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
-        if port == 80:
-            allowed.update(("127.0.0.1", "localhost"))
         host, origin = self.headers.get("Host"), self.headers.get("Origin")
-        if host in allowed and (origin is None or origin == f"http://{host}"):
+        if host in self.server.allowed_hosts and (origin is None or origin == f"http://{host}"):
             return True
         self.json_response({"error": "This request did not come from the local app."}, HTTPStatus.FORBIDDEN)
         return False
@@ -161,7 +165,7 @@ class Handler(BaseHTTPRequestHandler):
             self.file_response(STATIC / file, content_type)
             return
         if path == "/api/jobs":
-            self.json_response({"jobs": self.server.jobs.list()})
+            self.json_response({"jobs": self.server.jobs.list(), "ocr_languages": self.server.ocr_languages})
             return
         parts = path.strip("/").split("/")
         if len(parts) >= 3 and parts[:2] == ["api", "jobs"]:
@@ -220,7 +224,8 @@ class Handler(BaseHTTPRequestHandler):
                 name = "".join(character for character in name if character.isprintable()).strip()
                 if not name.lower().endswith(".pdf"):
                     raise ValueError("The source filename must end in .pdf.")
-                job = self.server.jobs.submit(name, self.rfile, length)
+                language = self.headers.get("X-OCR-Language", "eng").strip()
+                job = self.server.jobs.submit(name, self.rfile, length, ocr=ocr_language(language) if language else "")
                 self.json_response(job, HTTPStatus.ACCEPTED)
                 return
             parts = path.strip("/").split("/")
@@ -273,7 +278,8 @@ class Handler(BaseHTTPRequestHandler):
         self.json_response({"error": "The requested resource was not found."}, HTTPStatus.NOT_FOUND)
 
 
-def serve(port, jobs_dir, poppler_bin, profiles, crop_model=None):
+def serve(port, jobs_dir, poppler_bin, profiles, crop_model=None, *, workers=1,
+          bind="127.0.0.1", browser_port=None):
     jobs_dir = jobs_dir.resolve()
     log_path = jobs_dir / "server.log"
     try:
@@ -291,7 +297,8 @@ def serve(port, jobs_dir, poppler_bin, profiles, crop_model=None):
         for program in ("pdfinfo", "pdftohtml", "pdftoppm"):
             poppler_executable(directory, program)
         try:
-            server = LocalServer(port, jobs_dir, directory, profiles, crop_model)
+            server = LocalServer(port, jobs_dir, directory, profiles, crop_model, workers=workers,
+                                 bind=bind, browser_port=browser_port)
         except OSError as error:
             if error.errno == errno.EADDRINUSE or getattr(error, "winerror", None) == 10048:
                 raise OSError(
@@ -300,7 +307,7 @@ def serve(port, jobs_dir, poppler_bin, profiles, crop_model=None):
                 ) from error
             raise
         with server:
-            address = f"http://127.0.0.1:{server.server_port}/"
+            address = f"http://127.0.0.1:{browser_port or server.server_port}/"
             LOGGER.info("Listening at %s with Poppler in %s", address, directory)
             print(f"Hermes is running at {address}\nServer log: {log_path}", flush=True)
             try:

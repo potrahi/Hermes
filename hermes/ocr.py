@@ -22,6 +22,7 @@ SOURCE_IMAGE_STATES = {"recovered", "no_readable_text", "unavailable", "failed"}
 CHAPTER_LABEL = re.compile(r"(?:chapter|part|kapitel|teil)\s+(?:[1-9]\d*|[IVXLCDM]+)", re.I)
 EPUB_LANGUAGES = {"eng": "en", "deu": "de", "rus": "ru", "ces": "cs", "fra": "fr", "spa": "es",
                   "ita": "it", "por": "pt", "pol": "pl", "ukr": "uk"}
+PORTABLE_TESSERACT = Path(__file__).resolve().parents[1] / "tools" / "tesseract" / "tesseract.exe"
 
 
 @dataclass(frozen=True)
@@ -49,9 +50,23 @@ def ocr_language(language):
 
 def tesseract_executable():
     executable = shutil.which("tesseract")
+    if executable is None and os.name == "nt" and PORTABLE_TESSERACT.is_file():
+        executable = str(PORTABLE_TESSERACT)
     if executable is None and (directory := os.environ.get("ProgramFiles")):
         executable = shutil.which(str(Path(directory) / "Tesseract-OCR" / "tesseract.exe"))
     return executable
+
+
+def available_languages():
+    if not (executable := tesseract_executable()):
+        return []
+    try:
+        result = subprocess.run([executable, "--list-langs"], capture_output=True, check=True, timeout=5)
+        return sorted(line for line in result.stdout.decode("utf-8").splitlines()
+                      if LANGUAGE.fullmatch(line) and line != "osd")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        LOGGER.warning("Could not check installed Tesseract languages: %s", error)
+        return []
 
 
 def read_tsv(data, page, geometry, *, automatic=False):

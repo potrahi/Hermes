@@ -17,6 +17,12 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(layout_items(report, {}), items[-1:])
         self.assertEqual(report["review_report"]["unresolved"], items)
 
+    def test_uncertain_ocr_on_an_opening_page_remains_reviewable(self):
+        item = {"block_id": "p1-100-100-ocr-1", "flag": "ocr_text_needs_review",
+                "source_regions": [{"page": 1}]}
+        report = {"page_count": 200, "review_report": {"unresolved": [item]}}
+        self.assertEqual(layout_items(report, {}), [item])
+
     def test_unresolved_table_can_be_saved_as_an_image_crop(self):
         analysis = {
             "page_count": 1, "pages": [{"width_pt": 200, "height_pt": 200}],

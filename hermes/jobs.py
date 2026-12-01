@@ -65,7 +65,7 @@ def attempt_directory(directory, job):
 
 def diagnostic_log(directory, job):
     path = attempt_directory(directory, job) / "worker.log"
-    if (job["status"] in ("failed", "interrupted") or job.get("crop_error")) and path.is_file():
+    if (job["status"] in ("failed", "interrupted") or job.get("crop_error") or job.get("ocr_error")) and path.is_file():
         return path
     return None
 
@@ -87,7 +87,9 @@ def lock_directory(directory):
 
 
 class Jobs:
-    def __init__(self, directory, poppler_bin, profiles, crop_model=None):
+    def __init__(self, directory, poppler_bin, profiles, crop_model=None, *, workers=1):
+        if type(workers) is not int or not 1 <= workers <= 2:
+            raise ValueError("Choose one or two conversion workers.")
         self.directory = directory.resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.directory_lock = lock_directory(self.directory)
@@ -99,13 +101,16 @@ class Jobs:
         self.queue = Queue()
         self.lock = threading.Lock()
         self.closed = False
-        self.process = None
+        self.processes = {}
+        self.threads = []
         try:
             for job in self.records():
                 if job["status"] in ACTIVE:
                     self.update(job, status="interrupted", stage="Conversion interrupted")
-            self.thread = threading.Thread(target=self.run, daemon=True)
-            self.thread.start()
+            for index in range(workers):
+                thread = threading.Thread(target=self.run, name=f"hermes-worker-{index + 1}", daemon=True)
+                thread.start()
+                self.threads.append(thread)
         except Exception:
             self.directory_lock.close()
             raise
@@ -195,7 +200,7 @@ class Jobs:
             key=lambda job: (job["created_at"], job["id"]), reverse=True,
         )
 
-    def submit(self, filename, stream, length):
+    def submit(self, filename, stream, length, *, ocr="eng"):
         job_id = uuid4().hex
         directory = self.directory / job_id
         directory.mkdir()
@@ -213,15 +218,18 @@ class Jobs:
                         raise ValueError("The PDF upload ended before all bytes arrived.")
                     output.write(chunk)
                     remaining -= len(chunk)
-            job = self.update(
-                {"id": job_id, "filename": filename, "size": length, "created_at": timestamp()},
-                attempt=1, status="queued", stage="Waiting for the conversion worker", percent=0, error=None,
-            )
+            with self.lock:
+                if self.closed:
+                    raise ValueError("Hermes is shutting down. Start it again before submitting a conversion.")
+                job = self.update(
+                    {"id": job_id, "filename": filename, "size": length, "created_at": timestamp(), "ocr": ocr},
+                    attempt=1, status="queued", stage="Waiting for the conversion worker", percent=0, error=None,
+                )
+                self.queue.put(job_id)
         except (OSError, ValueError):
             source.unlink(missing_ok=True)
             directory.rmdir()
             raise
-        self.queue.put(job_id)
         return self.public(job)
 
     def retry(self, job_id):
@@ -259,7 +267,8 @@ class Jobs:
                 write_json(record.with_name("profile.json"), profile)
                 revision = self.update(
                     {"id": job_id, "filename": job["filename"], "size": job["size"], "created_at": timestamp(),
-                     "source_id": job.get("source_id", job["id"]), "revised_from": job["id"]},
+                     "source_id": job.get("source_id", job["id"]), "revised_from": job["id"],
+                     "ocr": job.get("ocr", "eng")},
                     attempt=1, status="queued", stage="Waiting for the conversion worker", percent=0, error=None,
                 )
                 write_json(profile_path, profile)
@@ -332,10 +341,11 @@ class Jobs:
                     args.extend(("--poppler-bin", str(self.poppler_bin)))
                 if self.crop_model:
                     args.extend(("--crop-model", str(self.crop_model)))
+                args.append(f'--ocr={job.get("ocr", "eng")}')
                 try:
                     attempt.mkdir()
                     with (attempt / "worker.log").open("wb") as log:
-                        self.process = subprocess.Popen(
+                        process = subprocess.Popen(
                             args, stdout=log, stderr=subprocess.STDOUT,
                             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                         )
@@ -344,19 +354,19 @@ class Jobs:
                     self.update(job, status="failed", stage="Conversion failed",
                                 error=f"The conversion worker could not start. {error}")
                     continue
-                process = self.process
+                self.processes[job_id] = process
             code = process.wait()
             with self.lock:
-                self.process = None
-                if self.closed:
-                    self.update(job, status="interrupted", stage="Conversion interrupted")
-                elif code == 0 and all((attempt / file).is_file() for file, _, _ in ARTIFACTS.values()):
+                del self.processes[job_id]
+                if code == 0 and all((attempt / file).is_file() for file, _, _ in ARTIFACTS.values()):
                     try:
-                        crop_error = read_json(attempt / "progress.json").get("crop_error")
+                        summary = read_json(attempt / "progress.json")
                     except (OSError, ValueError):
-                        crop_error = None
+                        summary = {}
                     self.update(job, status="completed", stage="Ready to download", percent=100,
-                                crop_error=crop_error)
+                                crop_error=summary.get("crop_error"), ocr_error=summary.get("ocr_error"))
+                elif self.closed:
+                    self.update(job, status="interrupted", stage="Conversion interrupted")
                 else:
                     error_path = attempt / "error.json"
                     try:
@@ -368,9 +378,30 @@ class Jobs:
 
     def close(self):
         with self.lock:
+            if self.closed:
+                return
             self.closed = True
-            self.queue.put(None)
-            if self.process and self.process.poll() is None:
-                self.process.terminate()
-        self.thread.join(timeout=5)
+            for _ in self.threads:
+                self.queue.put(None)
+            for job in self.records():
+                if job["status"] == "queued":
+                    self.update(job, status="interrupted", stage="Conversion interrupted")
+            for process in self.processes.values():
+                if process.poll() is None:
+                    try:
+                        process.terminate()
+                    except ProcessLookupError:
+                        pass
+        deadline = time.monotonic() + 5
+        for thread in self.threads:
+            thread.join(timeout=max(0, deadline - time.monotonic()))
+        with self.lock:
+            for process in self.processes.values():
+                if process.poll() is None:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+        for thread in self.threads:
+            thread.join()
         self.directory_lock.close()

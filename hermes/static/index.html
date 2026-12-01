@@ -27,6 +27,11 @@
             <span id="file-hint">or drop one here</span>
           </label>
           <div class="form-actions">
+            <label for="ocr-language">Scan language (Tesseract code, leave blank to disable automatic OCR)</label>
+            <input id="ocr-language" type="text" value="eng" maxlength="80" spellcheck="false"
+                   autocapitalize="off" list="ocr-options">
+            <datalist id="ocr-options"></datalist>
+            <p class="muted" id="ocr-availability" role="status" hidden></p>
             <p class="error" id="upload-error" role="alert" hidden></p>
             <button type="submit" class="primary" id="submit" disabled>Convert to EPUB</button>
           </div>
@@ -43,6 +48,7 @@
           <progress id="job-progress" max="100" value="0"></progress>
           <p id="job-error" class="error" hidden></p>
           <p id="crop-warning" class="error" role="status" hidden></p>
+          <p id="ocr-warning" class="error" role="status" hidden></p>
           <a id="diagnostic-log" class="secondary" hidden download>Download diagnostic log</a>
           <button type="button" id="retry" class="secondary" hidden>Retry conversion</button>
           <div id="downloads" class="downloads" hidden>

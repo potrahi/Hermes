@@ -70,6 +70,9 @@ function renderResult(job) {
   showMessage("crop-warning", job.crop_error
     ? `Automatic crop detection stopped. The EPUB is ready. See the review report for crop decisions. ${job.crop_error}`
     : "");
+  showMessage("ocr-warning", job.ocr_error
+    ? `Some scanned pages could not be recognized and were kept as images. ${job.ocr_error}`
+    : "");
   const diagnosticLog = byId("diagnostic-log");
   diagnosticLog.hidden = !job.diagnostic_log;
   if (job.diagnostic_log) diagnosticLog.href = job.diagnostic_log;
@@ -122,6 +125,11 @@ async function refresh() {
     const response = await request("/api/jobs");
     if (number !== activeRefresh) return;
     jobs = response.jobs;
+    if (response.ocr_languages) {
+      const languages = response.ocr_languages;
+      byId("ocr-options").replaceChildren(...languages.map((language) => new Option(language, language)));
+      showMessage("ocr-availability", languages.length ? "" : "No OCR languages detected. Scanned pages will stay as images.");
+    }
     renderJobs();
     showMessage("connection-error", "");
     if (jobs.some((job) => ["queued", "running"].includes(job.status))) {
@@ -163,7 +171,11 @@ form.addEventListener("submit", async (event) => {
   try {
     const job = await request("/api/jobs", {
       method: "POST",
-      headers: { "Content-Type": "application/pdf", "X-Filename": encodeURIComponent(file.name) },
+      headers: {
+        "Content-Type": "application/pdf",
+        "X-Filename": encodeURIComponent(file.name),
+        "X-OCR-Language": byId("ocr-language").value.trim(),
+      },
       body: file,
     });
     trackJob(job);
