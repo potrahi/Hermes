@@ -227,6 +227,14 @@ suggestCrop.addEventListener("click", async () => {
 document.addEventListener("hermes:selection", (event) => {
   if (reviewJob && reviewJob !== event.detail) closeReview();
 });
+document.addEventListener("hermes:deleted", (event) => {
+  draftsByJob.delete(event.detail);
+  try {
+    localStorage.removeItem(`hermes-crop-drafts:${event.detail}`);
+  } catch {
+    // The browser may have disabled persistent storage.
+  }
+});
 reviewSelect.addEventListener("change", loadFigure);
 for (const input of [...cropInputs, cropDescription]) input.addEventListener("input", rememberCrop);
 discardCrop.addEventListener("click", () => {

@@ -1,6 +1,7 @@
 import errno
 import json
 import logging
+import os
 import shutil
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -89,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response({"error": "The file was not found."}, HTTPStatus.NOT_FOUND)
             return
         with stream:
-            self.headers_for(HTTPStatus.OK, content_type, path.stat().st_size)
+            self.headers_for(HTTPStatus.OK, content_type, os.fstat(stream.fileno()).st_size)
             if name:
                 self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(name, safe='')}")
             self.end_headers()
@@ -183,6 +184,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.file_response(path, content_type, Path(job["filename"]).stem + suffix)
                 return
         self.json_response({"error": "The requested resource was not found."}, HTTPStatus.NOT_FOUND)
+
+    def do_DELETE(self):
+        if not self.local_request():
+            return
+        parts = urlsplit(self.path).path.strip("/").split("/")
+        if len(parts) == 3 and parts[:2] == ["api", "jobs"]:
+            try:
+                if self.server.jobs.delete(parts[2]):
+                    self.json_response({"deleted": True})
+                    return
+            except ValueError as error:
+                self.json_response({"error": str(error)}, HTTPStatus.CONFLICT)
+                return
+            except OSError:
+                LOGGER.exception("Could not delete local job")
+                self.json_response({"error": "Could not delete the conversion. Close any open files and try again."},
+                                   HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+        self.json_response({"error": "The requested conversion was not found."}, HTTPStatus.NOT_FOUND)
 
     def do_POST(self):
         if not self.local_request():

@@ -67,6 +67,7 @@ button, .primary { font: inherit; cursor: pointer; }
 .primary:disabled { background: #ebe4e8; color: #6b5f68; cursor: default; }
 .secondary { background: transparent; border-color: var(--rule); color: var(--accent); }
 .secondary:hover { background: #f8f1f6; }
+.danger { color: #9c3128; }
 :focus-visible, #source-file:focus-visible + .drop-zone { outline: 2px solid var(--accent); outline-offset: 3px; }
 .muted { color: var(--muted); }
 .error { color: #9c3128; overflow-wrap: anywhere; }

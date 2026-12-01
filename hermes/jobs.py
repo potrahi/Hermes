@@ -1,5 +1,7 @@
 import json
 import logging
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -137,12 +139,13 @@ class Jobs:
             }
 
     def accept_layout_review(self, job, selection):
-        if job["status"] != "completed":
-            raise ValueError("Wait for conversion to finish before reviewing its layout.")
-        attempt, analysis, baseline = self.review_context(job)
-        report = read_json(attempt / "review.json")
-        profile_path = self.local_profiles / f'{analysis["source"]["sha256"]}.json'
         with self.lock:
+            job = self.get(job["id"])
+            if not job or job["status"] != "completed":
+                raise ValueError("This conversion is no longer available for layout review.")
+            attempt, analysis, baseline = self.review_context(job)
+            report = read_json(attempt / "review.json")
+            profile_path = self.local_profiles / f'{analysis["source"]["sha256"]}.json'
             latest = read_json(profile_path) if profile_path.is_file() else baseline
             profile = accept_layout_item(report, latest, selection)
             if profile != latest:
@@ -150,8 +153,8 @@ class Jobs:
 
     def records(self):
         for path in self.directory.glob("*/job.json"):
-            if self.valid_id(path.parent.name):
-                yield read_json(path)
+            if job := self.get(path.parent.name):
+                yield job
 
     @staticmethod
     def valid_id(job_id):
@@ -240,12 +243,13 @@ class Jobs:
             return self.public(job)
 
     def revise(self, job, changes):
-        if job["status"] != "completed":
-            raise ValueError("Wait for conversion to finish before revising it.")
-        attempt, analysis, baseline = self.review_context(job)
-        candidates = review_items(analysis, baseline, attempt / "book.epub")
-        profile_path = self.local_profiles / f'{analysis["source"]["sha256"]}.json'
         with self.lock:
+            job = self.get(job["id"])
+            if not job or job["status"] != "completed":
+                raise ValueError("This conversion is no longer available for revision.")
+            attempt, analysis, baseline = self.review_context(job)
+            candidates = review_items(analysis, baseline, attempt / "book.epub")
+            profile_path = self.local_profiles / f'{analysis["source"]["sha256"]}.json'
             latest = read_json(profile_path) if profile_path.is_file() else baseline
             profile = revised_profile(analysis, baseline, latest, candidates, changes)
             job_id = uuid4().hex
@@ -266,6 +270,44 @@ class Jobs:
                 raise
             self.queue.put(job_id)
         return self.public(revision)
+
+    def delete(self, job_id):
+        with self.lock:
+            job = self.get(job_id)
+            if job is None:
+                return False
+            if job["status"] in ACTIVE:
+                raise ValueError("Wait for this conversion to finish before deleting it.")
+
+            source_id = job.get("source_id", job_id)
+            if not self.valid_id(source_id):
+                raise OSError("Invalid source ID in the conversion record.")
+            directory = self.directory / job_id
+            source_dir = self.directory / source_id
+            if directory.resolve() != directory or source_dir.resolve() != source_dir:
+                raise OSError("Conversion directories must stay inside the jobs directory.")
+            keep_source = any(other["id"] != job_id and other.get("source_id", other["id"]) == source_id
+                              for other in self.records())
+
+            attempts = [entry for entry in directory.iterdir() if re.fullmatch(r"attempt-[1-9]\d*", entry.name)]
+            if any(entry.resolve() != entry for entry in attempts):
+                raise OSError("Conversion attempts must stay inside the jobs directory.")
+            # Keep interrupted cleanup retryable, and stop advertising downloads once deletion begins.
+            self.update(job, status="deleting", stage="Deletion pending")
+            for entry in attempts:
+                shutil.rmtree(entry)
+            (directory / "profile.json").unlink(missing_ok=True)
+            if not keep_source:
+                (source_dir / "source.pdf").unlink(missing_ok=True)
+                if source_dir != directory and source_dir.is_dir() and not any(source_dir.iterdir()):
+                    source_dir.rmdir()
+            self.record_path(job_id).unlink()
+            if not any(directory.iterdir()):
+                try:
+                    directory.rmdir()
+                except OSError:
+                    LOGGER.warning("Could not remove empty job directory %s", directory)
+            return True
 
     def run(self):
         while (job_id := self.queue.get()) is not None:

@@ -8,6 +8,70 @@ from hermes.jobs import ARTIFACTS, Jobs, write_json
 
 
 class JobTests(unittest.TestCase):
+    def test_deleting_original_keeps_source_until_the_last_revision_is_deleted(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            original, revision = "a" * 32, "b" * 32
+            jobs = Jobs(root, None, root)
+            try:
+                for job_id, fields in ((original, {}), (revision, {"source_id": original, "revised_from": original})):
+                    folder = root / job_id
+                    for attempt in (1, 2):
+                        output = folder / f"attempt-{attempt}"
+                        output.mkdir(parents=True)
+                        (output / "book.epub").write_bytes(b"test")
+                    jobs.update({"id": job_id}, status="completed", attempt=2, **fields)
+                source = root / original / "source.pdf"
+                source.write_bytes(b"%PDF-1.4")
+                profile = jobs.local_profiles / "saved.json"
+                write_json(profile, {"reviews": [], "regions": []})
+                self.assertTrue(jobs.delete(original))
+                self.assertIsNone(jobs.get(original))
+                self.assertEqual(list((root / original).iterdir()), [source])
+                self.assertEqual(jobs.source_path(jobs.get(revision)).read_bytes(), b"%PDF-1.4")
+                self.assertTrue(jobs.delete(revision))
+                self.assertFalse(jobs.delete(revision))
+                self.assertFalse((root / original).exists())
+                self.assertFalse((root / revision).exists())
+                self.assertTrue(profile.is_file())
+            finally:
+                jobs.close()
+
+    def test_active_conversion_cannot_be_deleted(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            jobs = Jobs(root, None, root)
+            try:
+                job_id = "a" * 32
+                directory = root / job_id
+                directory.mkdir()
+                jobs.update({"id": job_id}, status="running")
+                with self.assertRaisesRegex(ValueError, "finish"):
+                    jobs.delete(job_id)
+                self.assertTrue(jobs.record_path(job_id).is_file())
+            finally:
+                jobs.close()
+
+    def test_interrupted_cleanup_hides_downloads_and_can_be_retried(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            jobs = Jobs(root, None, root)
+            try:
+                job_id = "a" * 32
+                attempt = root / job_id / "attempt-1"
+                attempt.mkdir(parents=True)
+                jobs.update({"id": job_id}, status="completed", attempt=1)
+                with patch("hermes.jobs.shutil.rmtree", side_effect=PermissionError("File is in use")):
+                    with self.assertRaises(PermissionError):
+                        jobs.delete(job_id)
+                pending = jobs.get(job_id)
+                self.assertEqual(pending["status"], "deleting")
+                self.assertNotIn("downloads", jobs.public(pending))
+                self.assertTrue(jobs.delete(job_id))
+                self.assertFalse(attempt.parent.exists())
+            finally:
+                jobs.close()
+
     def test_interrupted_job_uses_original_pdf_and_a_new_attempt_on_retry(self):
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)

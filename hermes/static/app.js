@@ -6,6 +6,7 @@ const input = byId("source-file");
 const dropZone = byId("drop-zone");
 const submit = byId("submit");
 const retry = byId("retry");
+const deleteConversion = byId("delete-conversion");
 const history = byId("jobs");
 const downloads = {
   epub: byId("download-epub"),
@@ -18,6 +19,7 @@ const labels = {
   completed: "Ready",
   failed: "Failed",
   interrupted: "Interrupted",
+  deleting: "Deletion pending",
 };
 
 let selectedFile = null;
@@ -25,6 +27,7 @@ let selectedJob = null;
 let jobs = [];
 let uploading = false;
 let retrying = false;
+let deleting = false;
 let activeRefresh = 0;
 let timer;
 
@@ -55,10 +58,10 @@ async function request(path, options) {
 function renderResult(job) {
   byId("empty-result").hidden = Boolean(job);
   byId("job-result").hidden = !job;
+  document.dispatchEvent(new CustomEvent("hermes:selection", { detail: job?.id ?? null }));
   if (!job) return;
   byId("job-name").textContent = job.filename;
   byId("job-revision").hidden = !job.revised_from;
-  document.dispatchEvent(new CustomEvent("hermes:selection", { detail: job.id }));
   showMessage("job-stage", job.status === "running" ? `${job.stage} · ${job.percent}%` : job.stage);
   const progress = byId("job-progress");
   progress.value = job.percent;
@@ -72,6 +75,8 @@ function renderResult(job) {
   if (job.diagnostic_log) diagnosticLog.href = job.diagnostic_log;
   retry.hidden = !["failed", "interrupted"].includes(job.status);
   retry.disabled = retrying;
+  deleteConversion.hidden = ["queued", "running"].includes(job.status);
+  deleteConversion.disabled = deleting;
   byId("downloads").hidden = !job.downloads;
   for (const [key, link] of Object.entries(downloads)) {
     if (job.downloads) link.href = job.downloads[key];
@@ -179,6 +184,7 @@ form.addEventListener("submit", async (event) => {
 history.addEventListener("click", (event) => {
   const button = event.target.closest("[data-job-id]");
   if (!button) return;
+  showMessage("delete-error", "");
   selectedJob = button.dataset.jobId;
   renderJobs();
 });
@@ -195,6 +201,28 @@ retry.addEventListener("click", async () => {
   } finally {
     retrying = false;
     retry.disabled = false;
+  }
+});
+
+deleteConversion.addEventListener("click", async () => {
+  const job = jobs.find((entry) => entry.id === selectedJob);
+  if (!job || deleting) return;
+  if (!window.confirm(`Delete this conversion of "${job.filename}"? The EPUB, reports, and any unsubmitted crop drafts will be lost. Saved book corrections are kept.`)) return;
+  deleting = true;
+  deleteConversion.disabled = true;
+  showMessage("delete-error", "");
+  try {
+    await request(`/api/jobs/${job.id}`, { method: "DELETE" });
+    document.dispatchEvent(new CustomEvent("hermes:deleted", { detail: job.id }));
+    jobs = jobs.filter((entry) => entry.id !== job.id);
+    renderJobs();
+    await refresh();
+  } catch (error) {
+    showMessage("delete-error", error.message);
+    await refresh();
+  } finally {
+    deleting = false;
+    deleteConversion.disabled = false;
   }
 });
 
