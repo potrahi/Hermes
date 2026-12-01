@@ -18,7 +18,7 @@ from .front_matter import endorsement_lines, identify_front_matter, quiet_openin
 from .inspection import inspect_document, render_pdf_page
 from .layout import CAPTION_PREFIX, caption_key, normalized_heading, roman_number
 from .links import resolve_links
-from .ocr import SOURCE_IMAGE_STATES, recover_page
+from .ocr import EPUB_LANGUAGES, SOURCE_IMAGE_STATES, OcrSelection, ocr_language, recover_page
 from .passages import mark_indented_passages
 from .profiles import BookProfile, apply_headings, load_profile, review_report
 from .prose import (
@@ -77,9 +77,10 @@ class PreviewSource:
     front_matter: dict = field(default_factory=dict)
     word_neighbors: set = field(default_factory=set)
     omitted_pages: set = field(default_factory=set)
+    automatic_ocr: OcrSelection | None = None
 
 
-def prepare_source(source, poppler_bin, region_file, profile_file):
+def prepare_source(source, poppler_bin, region_file, profile_file, *, ocr="eng"):
     if region_file is not None and profile_file is not None:
         raise ValueError("Use a book profile or a standalone region file.")
     report, document, fonts = inspect_document(source, poppler_bin, include_layout=True)
@@ -114,17 +115,22 @@ def prepare_source(source, poppler_bin, region_file, profile_file):
     front_matter = identify_front_matter(pages, report["layout"]["pages"], fonts,
                                         typical["size_pt"] if typical else 11, metadata.get("title", source.stem),
                                         report["bookmarks"])
-    ocr_pages = profile.ocr.pages if profile.ocr else ()
+    automatic = (OcrSelection(frozenset(report["pages_without_text"]), ocr_language(ocr))
+                 if profile.ocr is None and ocr is not None else None)
+    selected_ocr = profile.ocr or automatic
+    ocr_pages = selected_ocr.pages if selected_ocr else ()
+    if selected_ocr and ocr_pages and (language := EPUB_LANGUAGES.get(selected_ocr.language)):
+        metadata.setdefault("language", language)
     front_matter = {page: kind for page, kind in front_matter.items()
                     if page not in regions and page not in profile.reading_order and page not in ocr_pages}
     if front_matter:
         report["front_matter"] = front_matter
     return PreviewSource(source, poppler_bin, report, pages, fonts, profile, regions, metadata, words,
                          automatic_columns=automatic_columns, front_matter=front_matter, word_neighbors=neighbors,
-                         omitted_pages=set(verified.get("omit_pages", [])))
+                         omitted_pages=set(verified.get("omit_pages", [])), automatic_ocr=automatic)
 
 
-def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_images=False, skip_pages=()):
+def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_images=False, skip_pages=(), progress=None):
     layouts = source.report["layout"]["pages"]
     typical = source.report["layout"]["typical_body_font"]
     size = typical["size_pt"] if typical else 11
@@ -151,9 +157,15 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
                               "image_base64": base64.b64encode(image).decode("ascii"), "unlabelled": True},
                 })
             continue
-        if (ocr := recover_page(source, number)) and ocr[0]["status"] in SOURCE_IMAGE_STATES:
+        settings = source.profile.ocr or source.automatic_ocr
+        if progress and settings and number in settings.pages:
+            progress(f"Checking PDF page {number} for OCR", 15 + number * 35 // len(source.pages))
+        ocr = recover_page(source, number)
+        if ocr and ocr[0]["status"] == "blank":
+            continue
+        if ocr and ocr[0]["status"] in SOURCE_IMAGE_STATES:
             _, recovered = ocr
-            if include_ocr_images:
+            if include_ocr_images and not recovered:
                 image = render_pdf_page(source.source, number, source.poppler_bin)
                 label = f"Original PDF page {number}"
                 blocks.append({
@@ -274,10 +286,10 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
     return title, blocks, heading_issues
 
 
-def build_preview(source, start, end, *, poppler_bin=None, region_file=None, profile_file=None):
+def build_preview(source, start, end, *, poppler_bin=None, region_file=None, profile_file=None, ocr="eng"):
     if not 1 <= start <= end:
         raise ValueError("Page ranges must be 1-based and in ascending order.")
-    prepared = prepare_source(source, poppler_bin, region_file, profile_file)
+    prepared = prepare_source(source, poppler_bin, region_file, profile_file, ocr=ocr)
     report = prepared.report
     if end > report["page_count"]:
         raise ValueError(f"The PDF has {report['page_count']} pages.")

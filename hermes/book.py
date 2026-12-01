@@ -7,7 +7,7 @@ from .crop_detection import add_automatic_crops
 from .contents import printed_contents
 from .equations import equation_report
 from .figure_discovery import area
-from .inspection import render_pdf_page
+from .inspection import is_blank_page, render_pdf_page
 from .links import resolve_links
 from .ocr import SOURCE_IMAGE_STATES, recover_page
 from .preview import prepare_source, reconstruct_preview
@@ -48,29 +48,6 @@ def page_anchor(number):
 def render_page(prepared, page, *, monochrome=False):
     return render_pdf_page(
         prepared.source, page, prepared.poppler_bin, scale=180 if monochrome else 1500, monochrome=monochrome,
-    )
-
-
-def is_blank_page(prepared, page):
-    image = render_page(prepared, page, monochrome=True)
-    header, dimensions, maximum, pixels = image.split(b"\n", 3)
-    width, height = map(int, dimensions.split())
-    if header != b"P5" or maximum != b"255" or len(pixels) != width * height:
-        raise ValueError(f"Poppler did not return a grayscale raster for PDF page {page}.")
-    return blank_raster(pixels, width, height)
-
-
-def blank_raster(pixels, width, height):
-    # Sparse ink in the outer margin is often crop or registration marks.
-    ink = sum(value < 245 for value in pixels)
-    if ink == 0:
-        return True
-    if ink > len(pixels) * 0.005:
-        return False
-    margin_x, margin_y = width // 10, height // 10
-    return all(
-        min(pixels[row * width + margin_x:(row + 1) * width - margin_x]) >= 245
-        for row in range(margin_y, height - margin_y)
     )
 
 
@@ -159,6 +136,9 @@ def page_inventory(prepared, blocks, sections, contents_pages=()):
                 missing.discard(page)
     for result in report.get("ocr", []):
         page, status = result["page"], result["status"]
+        if status == "blank" and page != 1:
+            inventory[page].update(status="blank", ocr_status=status)
+            missing.discard(page)
         if status not in SOURCE_IMAGE_STATES:
             continue
         inventory[page]["ocr_status"] = status
@@ -205,17 +185,19 @@ def insert_page_markers(blocks, section, inventory):
     return result
 
 
-def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None, progress=None, crop_detector=None):
+def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None, progress=None, crop_detector=None,
+               ocr="eng"):
     if progress is None:
         progress = lambda stage, percent: None
     progress("Analyzing PDF", 5)
-    prepared = prepare_source(source, poppler_bin, region_file, profile_file)
+    prepared = prepare_source(source, poppler_bin, region_file, profile_file, ocr=ocr)
     if crop_detector is not None:
         add_automatic_crops(prepared, crop_detector, progress)
     report = prepared.report
     total = report["page_count"]
     include_first_page = any(region.kind == "equation" for region in prepared.regions.get(1, ()))
-    if prepared.profile.ocr and 1 in prepared.profile.ocr.pages:
+    selected_ocr = prepared.profile.ocr or prepared.automatic_ocr
+    if selected_ocr and 1 in selected_ocr.pages:
         include_first_page |= 1 in report["pages_without_text"] and 1 not in prepared.regions
         if not include_first_page:
             recover_page(prepared, 1)
@@ -227,7 +209,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
     for section in sections:
         progress(f"Reconstructing {section.title}", 15 + section.first_page * 35 // total)
         title, blocks, issues = reconstruct_preview(prepared, section.first_page, section.last_page, section.title,
-                                                    skip_pages=skip_pages)
+                                                    skip_pages=skip_pages, progress=progress)
         if contents_pages and section.first_page <= contents_pages[0] <= section.last_page:
             entry = {"kind": "contents", "id": "book-contents", "runs": [], "review_flags": [],
                      "source_regions": [{"page": contents_pages[0]}]}

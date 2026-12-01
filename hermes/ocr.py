@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean
 
-from .inspection import render_pdf_page
+from .inspection import is_blank_page, render_pdf_page
 from .prose import Run
 
 
@@ -19,6 +19,9 @@ OCR_TIMEOUT = 60
 WORD_CONFIDENCE = 55
 STRONG_WORD_CONFIDENCE = 75
 SOURCE_IMAGE_STATES = {"recovered", "no_readable_text", "unavailable", "failed"}
+CHAPTER_LABEL = re.compile(r"(?:chapter|part|kapitel|teil)\s+(?:[1-9]\d*|[IVXLCDM]+)", re.I)
+EPUB_LANGUAGES = {"eng": "en", "deu": "de", "rus": "ru", "ces": "cs", "fra": "fr", "spa": "es",
+                  "ita": "it", "por": "pt", "pol": "pl", "ukr": "uk"}
 
 
 @dataclass(frozen=True)
@@ -35,10 +38,13 @@ def load_ocr(settings, page_count):
         type(page) is not int or not 1 <= page <= page_count for page in pages
     ) or len(set(pages)) != len(pages):
         raise ValueError("OCR pages must be unique 1-based PDF page numbers.")
-    language = settings.get("language", "eng")
-    if not isinstance(language, str) or not LANGUAGE.fullmatch(language):
+    return OcrSelection(frozenset(pages), ocr_language(settings.get("language", "eng")))
+
+
+def ocr_language(language):
+    if not isinstance(language, str) or len(language) > 80 or not LANGUAGE.fullmatch(language):
         raise ValueError("Use Tesseract language codes such as eng or eng+deu.")
-    return OcrSelection(frozenset(pages), language)
+    return language
 
 
 def tesseract_executable():
@@ -48,7 +54,7 @@ def tesseract_executable():
     return executable
 
 
-def read_tsv(data, page, geometry):
+def read_tsv(data, page, geometry, *, automatic=False):
     rows = csv.DictReader(io.StringIO(data), delimiter="\t", quoting=csv.QUOTE_NONE)
     required = {"level", "block_num", "par_num", "left", "top", "width", "height", "conf", "text"}
     if not required.issubset(rows.fieldnames or []):
@@ -83,20 +89,28 @@ def read_tsv(data, page, geometry):
         right, bottom = left + word_width, top + word_height
         if not (0 <= left < right <= width and 0 <= top < bottom <= height):
             raise ValueError("Tesseract reported a word box outside the raster.")
-        paragraphs.setdefault((row["block_num"], row["par_num"]), []).append((word, left, top, right, bottom))
+        paragraphs.setdefault((row["block_num"], row["par_num"]), []).append((word, left, top, right, bottom, score))
 
     blocks = []
-    if readable_words >= 2 or has_strong_word:
+    # Short labels and mostly noisy pages are better preserved as images.
+    readable_page = (readable_words >= 8 and readable_words * 4 >= len(scores) * 3 if automatic
+                     else readable_words >= 2 or has_strong_word)
+    if readable_page:
         for index, words in enumerate(paragraphs.values(), 1):
             left = min(word[1] for word in words) * scale_x
             top = min(word[2] for word in words) * scale_y
             right = max(word[3] for word in words) * scale_x
             bottom = max(word[4] for word in words) * scale_y
+            text = " ".join(word[0] for word in words)
+            heading = automatic and CHAPTER_LABEL.fullmatch(text) and top <= geometry["height_pt"] * .3
             blocks.append({
                 "id": f"p{page}-{round(left * 100)}-{round(top * 100)}-ocr-{index}",
-                "kind": "paragraph", "runs": [Run(" ".join(word[0] for word in words))],
+                "kind": "heading" if heading else "paragraph", "runs": [Run(text)],
+                **({"level": 2} if heading else {}),
                 "source_regions": [{"page": page, "bbox_pt": [round(value, 2) for value in (left, top, right, bottom)]}],
-                "review_flags": ["ocr_text_needs_review"],
+                "review_flags": ["ocr_text_needs_review"] if not automatic or any(
+                    word[5] < STRONG_WORD_CONFIDENCE for word in words
+                ) else [],
             })
     stats = {"word_count": len(scores), "paragraph_count": len(blocks)}
     if scores:
@@ -105,9 +119,23 @@ def read_tsv(data, page, geometry):
     return blocks, stats
 
 
+def recognize(executable, image, language, *, detect_orientation=False):
+    args = [executable, "stdin", "stdout", "-l", language]
+    if detect_orientation:
+        args.extend(("--psm", "1"))
+    process = subprocess.run([*args, "tsv"], input=image, capture_output=True, timeout=OCR_TIMEOUT)
+    if process.returncode:
+        detail = process.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(detail or f"Tesseract exited with code {process.returncode}.")
+    return process.stdout.decode("utf-8-sig")
+
+
 def recover_page(source, page):
     """Return the selected page's OCR report and blocks, or None for native reconstruction."""
     settings = source.profile.ocr
+    automatic = settings is None
+    if automatic:
+        settings = getattr(source, "automatic_ocr", None)
     if settings is None or page not in settings.pages:
         return None
     geometry = source.report["pages"][page - 1]
@@ -117,19 +145,25 @@ def recover_page(source, page):
         result["status"] = "skipped_native_text"
     elif page in source.regions:
         result["status"] = "skipped_reviewed_regions"
+    elif automatic and is_blank_page(source, page):
+        result["status"] = "blank"
     elif (executable := tesseract_executable()) is None:
         result.update(status="unavailable", message="Tesseract was not found. Install it or add it to PATH.")
     else:
         try:
             image = render_pdf_page(source.source, page, source.poppler_bin, scale=2800)
-            process = subprocess.run(
-                [executable, "stdin", "stdout", "-l", settings.language, "tsv"],
-                input=image, capture_output=True, timeout=OCR_TIMEOUT,
-            )
-            if process.returncode:
-                detail = process.stderr.decode("utf-8", errors="replace").strip()
-                raise ValueError(detail or f"Tesseract exited with code {process.returncode}.")
-            blocks, stats = read_tsv(process.stdout.decode("utf-8-sig"), page, geometry)
+            data = recognize(executable, image, settings.language)
+            blocks, stats = read_tsv(data, page, geometry, automatic=automatic)
+            if automatic and not blocks and stats["word_count"]:
+                try:
+                    data = recognize(executable, image, settings.language, detect_orientation=True)
+                    oriented, measurements = read_tsv(data, page, geometry, automatic=True)
+                except (ValueError, subprocess.TimeoutExpired) as error:
+                    LOGGER.info("Orientation retry on PDF page %s: %s", page, error)
+                else:
+                    if oriented:
+                        blocks, stats = oriented, measurements
+                        result["orientation_retry"] = True
             result.update(stats, status="recovered" if blocks else "no_readable_text")
         except (OSError, ValueError, TypeError, csv.Error, subprocess.TimeoutExpired) as error:
             result.update(status="failed", message=str(error)[:1000])

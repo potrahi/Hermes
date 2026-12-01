@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from hermes.book import book_sections, page_inventory
-from hermes.ocr import load_ocr, read_tsv, recover_page
+from hermes.ocr import OcrSelection, load_ocr, read_tsv, recover_page
 
 
 HEADER = "level\tblock_num\tpar_num\tleft\ttop\twidth\theight\tconf\ttext\n"
@@ -30,6 +30,26 @@ class OcrTests(unittest.TestCase):
         self.assertEqual(blocks, [])
         self.assertEqual(stats["word_count"], 1)
         self.assertEqual(stats["low_confidence_words"], 1)
+
+    def test_automatic_ocr_retains_sparse_artwork_and_reviews_only_uncertain_paragraphs(self):
+        strong = "5\t1\t1\t5\t6\t20\t21\t95\tword\n"
+        weak = "5\t2\t1\t5\t55\t20\t21\t60\tword\n"
+        sparse, _ = read_tsv(HEADER + RASTER + strong * 2, 1, GEOMETRY, automatic=True)
+        self.assertEqual(sparse, [])
+        blocks, _ = read_tsv(HEADER + RASTER + strong * 8 + weak, 1, GEOMETRY, automatic=True)
+        self.assertEqual([block["review_flags"] for block in blocks], [[], ["ocr_text_needs_review"]])
+
+    def test_automatic_ocr_skips_blank_pages_without_calling_tesseract(self):
+        source = SimpleNamespace(
+            profile=SimpleNamespace(ocr=None), automatic_ocr=OcrSelection(frozenset({2}), "eng"), regions={},
+            report={"pages": [GEOMETRY, GEOMETRY], "pages_without_text": [1, 2]},
+        )
+        with patch("hermes.ocr.is_blank_page", return_value=True), patch("hermes.ocr.tesseract_executable") as lookup:
+            self.assertIsNone(recover_page(source, 1))
+            self.assertEqual(recover_page(source, 2)[0]["status"], "blank")
+        lookup.assert_not_called()
+        inventory = page_inventory(source, [], book_sections([], 2))
+        self.assertEqual(inventory[2]["status"], "blank")
 
     def test_selected_native_page_is_preserved_and_missing_engine_reports_fallback(self):
         profile = SimpleNamespace(ocr=load_ocr({"pages": [2, 3]}, 3))

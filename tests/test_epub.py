@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_STORED, ZipFile
 
-from hermes.book import Section, blank_raster, book_sections, insert_page_markers, page_inventory
+from hermes.book import Section, book_sections, insert_page_markers, page_inventory
+from hermes.inspection import blank_raster
 from hermes.epub import write_book_epub, write_epub
 from hermes.prose import Run
 

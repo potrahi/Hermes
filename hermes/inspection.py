@@ -137,6 +137,29 @@ def render_pdf_page(source, page, poppler_bin, *, scale=1500, monochrome=False):
     )
 
 
+def is_blank_page(prepared, page):
+    image = render_pdf_page(prepared.source, page, prepared.poppler_bin, scale=180, monochrome=True)
+    header, dimensions, maximum, pixels = image.split(b"\n", 3)
+    width, height = map(int, dimensions.split())
+    if header != b"P5" or maximum != b"255" or len(pixels) != width * height:
+        raise ValueError(f"Poppler did not return a grayscale raster for PDF page {page}.")
+    return blank_raster(pixels, width, height)
+
+
+def blank_raster(pixels, width, height):
+    # Sparse ink in the outer margin is often crop or registration marks.
+    ink = sum(value < 245 for value in pixels)
+    if ink == 0:
+        return True
+    if ink > len(pixels) * .005:
+        return False
+    margin_x, margin_y = width // 10, height // 10
+    return all(
+        min(pixels[row * width + margin_x:(row + 1) * width - margin_x]) >= 245
+        for row in range(margin_y, height - margin_y)
+    )
+
+
 def outline_entries(outline: ElementTree.Element, depth: int = 0):
     for element in outline:
         if element.tag == "item":
