@@ -10,19 +10,41 @@ from hermes.web_review import (
 
 
 class ReviewTests(unittest.TestCase):
+    def test_unresolved_table_can_be_saved_as_an_image_crop(self):
+        analysis = {
+            "page_count": 1, "pages": [{"width_pt": 200, "height_pt": 200}],
+            "layout": {"pages": [{"page": 1, "caption_candidates": [
+                {"type": "table", "label": "1-1", "possible_inline_reference": False},
+            ]}]},
+        }
+        profile = {"regions": []}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.epub"
+            with ZipFile(path, "w"):
+                pass
+            [item] = review_items(analysis, profile, path)
+            self.assertEqual((item["kind"], item["caption"]), ("table", "Table 1-1"))
+            changes = {**item, "bbox_pt": [10, 20, 40, 50], "description": "Sample data."}
+            revised = revised_profile(analysis, profile, profile, [item], changes)
+            self.assertEqual(revised["regions"][0]["kind"], "figure")
+            with ZipFile(path, "w") as archive:
+                archive.writestr("EPUB/images/p1-1000-2000.png", b"image")
+            self.assertEqual(review_items(analysis, revised, path), [])
+
     def test_layout_queue_keeps_deferred_flags_and_preserves_other_decisions(self):
         technical = {"block_id": "p1-1000-1000", "flag": "technical_content_pending"}
         hyphen = {"block_id": "p1-1000-1000", "flag": "ambiguous_line_end_hyphen"}
+        code = {"block_id": "p1-1000-1000", "flag": "monospace_content_needs_review"}
         crop = {"block_id": "p2-1000-1000", "flag": "caption_not_matched"}
         deferred = {**technical, "action": "defer", "reason": "Check the PDF."}
-        report = {"review_report": {"unresolved": [technical, hyphen, crop], "accepted": []}}
+        report = {"review_report": {"unresolved": [technical, hyphen, code, crop], "accepted": []}}
         profile = {"regions": [{"page": 2}], "reviews": [deferred]}
-        self.assertEqual(layout_items(report, profile), [technical, hyphen])
-        latest = accept_layout_item(report, profile, hyphen)
+        self.assertEqual(layout_items(report, profile), [technical, code])
+        latest = accept_layout_item(report, profile, code)
         self.assertEqual(layout_items(report, latest), [technical])
         self.assertEqual(latest["regions"], profile["regions"])
         self.assertEqual(latest["reviews"][0], deferred)
-        self.assertEqual(accept_layout_item(report, latest, hyphen), latest)
+        self.assertEqual(accept_layout_item(report, latest, code), latest)
         with self.assertRaisesRegex(ValueError, "unavailable"):
             accept_layout_item(report, latest, crop)
 

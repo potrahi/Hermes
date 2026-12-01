@@ -24,7 +24,7 @@ Open [Hermes](http://127.0.0.1:8765/). Keep the terminal open and press Ctrl+C t
 ## Convert and manage books
 
 1. Choose or drop a PDF and select **Convert to EPUB**. Download the EPUB when the job is ready, then open it in Apple Books.
-2. Use **Review crops** to fix unresolved crops. Draw each correction, then select **Apply drafts and rebuild EPUB** once. Use **Review layout** to compare flagged blocks with the PDF and mark them reviewed.
+2. Use **Review crops** to fix unresolved figure and table crops. Draw each correction, then select **Apply drafts and rebuild EPUB** once. Use **Review layout** to compare flagged blocks with the PDF and mark them reviewed. Ambiguous line-end hyphens are recorded in the downloadable review report.
 3. To free disk space, select an entry in **Recent conversions**, click **Delete conversion**, and confirm. This removes its EPUB, reports, and unsubmitted crop drafts. Hermes keeps saved book corrections and retains an uploaded PDF while another conversion still uses it. You can delete an active job after it finishes.
 
 Jobs are stored in `output/web-jobs/`, and saved book corrections in `output/web-jobs/book-profiles/`. Back up that profiles directory if you want to take your saved corrections to another installation. Hermes can reuse them when you upload the same PDF.

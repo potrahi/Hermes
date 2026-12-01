@@ -109,6 +109,8 @@ class ProseRegressionTests(unittest.TestCase):
                          [(left, "left", 0, 2), (right, "right", 3, 5)])
 
     def test_running_labels_are_discarded_only_at_the_page_edges(self):
+        self.assertTrue(is_running_label("Preface for the Third Edition", (240, 29, 400, 40), 660, small_type=True))
+        self.assertTrue(is_running_label("C H A P T E R 3", (110, 29, 230, 40), 660, small_type=True))
         self.assertTrue(is_running_label("xiv | Preface", (70, 620, 172, 634), 660))
         self.assertTrue(is_running_label("xii", (430, 18, 460, 28), 660))
         self.assertFalse(is_running_label("xiv | Preface", (70, 320, 172, 334), 660))

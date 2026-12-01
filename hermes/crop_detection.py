@@ -13,6 +13,7 @@ from .figure_discovery import area, document_geometry, envelope, figure_candidat
 from .inspection import render_pdf_page
 from .layout import CAPTION_PREFIX, normalized_heading, read_spans
 from .regions import Region, intersects, render_crop_png
+from .table_crops import complete_table, ruled_tables, table_bands, table_header, table_rules
 
 
 LOGGER = logging.getLogger(__name__)
@@ -34,7 +35,7 @@ class Detection:
     @property
     def confirmed_boundary(self):
         return bool({"panel_group", "internal_label", "caption_geometry", "caption_pdf_objects",
-                     "caption_typeset", "caption_raster"}.intersection(self.sources)) or (
+                     "caption_typeset", "caption_raster", "pdf_table_rules"}.intersection(self.sources)) or (
             "layout_table" in self.sources and "focused_model" in self.sources
         ) or (
             "pdf_image" in self.sources and ("pdf_drawing" in self.sources or self.score >= 0.60)
@@ -94,11 +95,11 @@ class CropDetector:
             raise ValueError(f"{MODEL_NAME} could not process PDF page {page}: {error}") from error
 
 
-def figure_captions(layout):
+def numbered_captions(layout, kind="figure"):
     candidates = [
-        (f'Figure {entry["label"]}', entry)
+        (f'{kind.title()} {entry["label"]}', entry)
         for entry in layout["caption_candidates"]
-        if entry["type"] == "figure" and not entry["possible_inline_reference"]
+        if entry["type"] == kind and not entry["possible_inline_reference"]
     ]
     counts = Counter(normalized_heading(label) for label, _ in candidates)
     return [(label, entry) for label, entry in candidates if counts[normalized_heading(label)] == 1]
@@ -153,7 +154,7 @@ def rank_crops(detections, caption, geometry, caption_boxes, bands):
     caption_column = column_at(bounds, bands)
     candidates = []
     for detection in detections:
-        if detection.label == "table":
+        if (detection.label == "table") != (caption.get("type") == "table"):
             continue
         x1, y1, x2, y2 = detection.box
         if not math.isfinite(detection.score) or not (
@@ -163,7 +164,7 @@ def rank_crops(detections, caption, geometry, caption_boxes, bands):
         gap = caption_distance(detection.box, bounds)
         crop_column = column_at(detection.box, bands)
         if ((detection.score < SUGGEST_CONFIDENCE and not detection.confirmed_boundary)
-                or gap > 75 or x2 - x1 < 20 or y2 - y1 < 14
+                or gap > (35 if detection.label == "table" else 75) or x2 - x1 < 20 or y2 - y1 < 14
                 or (caption_column is not None and crop_column is not None and caption_column != crop_column)
                 or any(intersects(detection.box, box) for box in caption_boxes)):
             continue
@@ -178,7 +179,8 @@ def rank_crops(detections, caption, geometry, caption_boxes, bands):
             continue
         score = max(AUTO_CONFIDENCE, detection.score) if detection.confirmed_boundary else detection.score
         left_offset = min(8, abs(x1 - bounds[0]) * .05)
-        candidates.append((gap + left_offset + 24 * (1 - score), detection))
+        table_penalty = 12 if detection.label == "table" and y2 <= bounds[1] else 0
+        candidates.append((gap + left_offset + table_penalty + 24 * (1 - score), detection))
     groups = [detection.box for _, detection in candidates if "panel_group" in detection.sources]
     if groups:
         candidates = [entry for entry in candidates if "panel_group" in entry[1].sources
@@ -209,7 +211,7 @@ def padded_crop(best, geometry, caption_boxes):
             if intersects(trial, obstacle) and not intersects(box, obstacle):
                 trial[side] = obstacle[(side + 2) % 4]
         box = trial
-    return Detection(tuple(box), best.score, best.sources)
+    return Detection(tuple(box), best.score, best.sources, best.label)
 
 
 def expand_box(box, geometry, margin):
@@ -468,12 +470,24 @@ def search_pdf_objects(caption, drawings, context, obstacles, *, below=False):
         return None
     # Diagram labels can sit just outside a vector frame. Keep nearby text
     # only inside the caption's search band and away from body prose.
-    near_box = expand_box(box, geometry, 14)
+    frame = box
+    near_box = expand_box(frame, geometry, 14)
+    drawing_seed = any(kind == "pdf_drawing" for _, kind in chosen)
+    included_side_label = False
     for span in spans:
-        if (span[1] >= top and span[3] <= bottom and panel_inside(span, near_box)
+        side_label = (
+            drawing_seed and column_at(span, bands) == column
+            and frame[1] <= span[1] < span[3] <= frame[3] and span[3] - span[1] <= 16
+            and span[2] - span[0] <= min(100, frame[2] - frame[0])
+            and (0 <= frame[0] - span[2] <= 8 or 0 <= span[0] - frame[2] <= 8)
+        )
+        if (span[1] >= top and span[3] <= bottom and (panel_inside(span, near_box) or side_label)
                 and not any(intersects(span, other) for other in separators)):
             box = envelope(box, span)
+            included_side_label |= side_label
     sources = ("caption_pdf_objects", *sorted({kind for _, kind in chosen}))
+    if included_side_label:
+        sources += ("attached_side_label",)
     candidate = padded_crop(Detection(box, 0, sources), geometry, [*caption_boxes, *prose])
     if ((candidate.box[3] > bottom if below else candidate.box[1] < top)
             or any(intersects(candidate.box, other) for other in caption_boxes)
@@ -689,7 +703,8 @@ def retry_crop(detector, prepared, page, label, match, reason, context, tables, 
 def caption_description(label, caption):
     match = CAPTION_PREFIX.match(caption["text"])
     content = caption.get("caption_text", caption["text"])[match.end():].strip() if match else ""
-    return (content or f"Illustration for {label}.")[:1000]
+    fallback = label if caption.get("type") == "table" else f"Illustration for {label}."
+    return (content or fallback)[:1000]
 
 
 def unlabelled_crops(prepared, page, candidates, caption_boxes, spans, bands):
@@ -721,6 +736,88 @@ def unlabelled_crops(prepared, page, candidates, caption_boxes, spans, bands):
             "boundary_sources": candidate["sources"],
         })
     return results
+
+
+def table_candidates(detections, paths, spans):
+    rules, headers = table_rules(paths), table_bands(paths)
+    ruled = [Detection(box, 0, ("pdf_table_rules",), "table") for box in ruled_tables(rules, headers, spans)]
+    return ruled + [
+        Detection(complete_table(detection.box, rules, headers), detection.score, ("layout_model",), "table")
+        for detection in detections
+        if not any(panel_inside(detection.box, item.box) or panel_inside(item.box, detection.box)
+                   or same_region(detection.box, item.box, True) for item in ruled)
+    ]
+
+
+def include_table_note(match, text, geometry):
+    if "pdf_table_rules" not in match.sources:
+        return match
+    left, top, right, bottom = match.box
+    for marker in text:
+        if (len(marker.text) != 1 or not marker.text.isalnum() or not marker.font
+                or not left <= marker.left <= left + 14 or not bottom - 3 <= marker.top <= bottom + 2):
+            continue
+        inside = any(span.text == marker.text and top <= span.top < bottom - 6
+                     and left <= span.left < right and span.font and abs(span.font[1] - marker.font[1]) <= 1
+                     for span in text)
+        if not inside:
+            continue
+        note = [span for span in text if abs(span.top - marker.top) <= 2
+                and marker.left < span.left < right and span.left + span.width <= right]
+        if note:
+            note_bottom = max(span.top + span.height for span in note)
+            return Detection((left, top, right, min(geometry["height_pt"], note_bottom + 1)),
+                             match.score, (*match.sources, "table_note"), "table")
+    return match
+
+
+def apply_page_tables(prepared, page, captions, candidates, geometry, caption_boxes, bands, text, spans, prose,
+                      previous_table):
+    outcomes = []
+    assignments = assign_crops(candidates, captions, geometry, caption_boxes, bands)
+    for label, caption in captions:
+        match, reason = assignments[label]
+        result = {"page": page, "caption": label, "kind": "table", "status": "needs_review"}
+        if match:
+            if crosses_text(match.box, spans):
+                match = include_table_note(match, text, geometry)
+            bounds = caption_box(caption)
+            box = match.box
+            corridor = (box[0], min(box[3], bounds[3]), box[2], max(box[1], bounds[1]))
+            reason = crop_problem(match, [region.box for region in prepared.regions.get(page, ())], spans, prose, [])
+            if not reason and any(intersects(box, label_box) for label_box in caption_boxes):
+                reason = "overlaps_caption"
+            if not reason and any(intersects(corridor, line) for line in prose):
+                reason = "body_text_between_table_and_caption"
+            record_crop(result, match, caption_description(label, caption))
+        if reason:
+            result["reason"] = reason
+        else:
+            apply_crop(prepared, result)
+        outcomes.append(result)
+
+    if previous_table:
+        label, previous_box, previous_header = previous_table
+        continuations = [candidate for candidate in candidates if candidate.confirmed_boundary
+                         and candidate.box[1] < geometry["height_pt"] * .15
+                         and abs((candidate.box[2] - candidate.box[0]) - (previous_box[2] - previous_box[0])) <= 10
+                         and table_header(text, candidate.box) == previous_header]
+        if len(continuations) == 1:
+            match = padded_crop(continuations[0], geometry, caption_boxes)
+            if (not any(intersects(match.box, box) for box in caption_boxes)
+                    and not crop_problem(match, [r.box for r in prepared.regions.get(page, ())], spans, prose, [])):
+                continued = f"{label} (continued)"
+                result = {"page": page, "caption": continued, "kind": "table", "continued": True}
+                record_crop(result, match, continued)
+                apply_crop(prepared, result)
+                outcomes.append(result)
+    page_end = None
+    for item in outcomes:
+        if item["status"] == "applied" and item["bbox_pt"][3] >= geometry["height_pt"] * .86:
+            box = item["bbox_pt"]
+            if header := table_header(text, box):
+                page_end = (item["caption"].removesuffix(" (continued)"), box, header)
+    return outcomes, page_end
 
 
 def add_automatic_crops(prepared, detector, progress):
@@ -760,15 +857,24 @@ def add_automatic_crops(prepared, detector, progress):
     }
 
     targets = []
+    preceding_table_page = None
     for layout in layouts:
         number = layout["page"]
         saved = {normalized_heading(region.caption) for region in prepared.regions.get(number, ())}
-        captions = [(label, entry) for label, entry in figure_captions(layout) if normalized_heading(label) not in saved]
+        captions = [(label, entry) for label, entry in numbered_captions(layout) if normalized_heading(label) not in saved]
+        printed_tables = numbered_captions(layout, "table")
+        table_labels = [(label, entry) for label, entry in printed_tables if normalized_heading(label) not in saved]
         geometry = report["pages"][number - 1]
         images, drawings, raster_page, paths = native.get(number, ([], [], False, ()))
         signals = []
         if captions:
             signals.append("figure_caption")
+        if table_labels:
+            signals.append("table_caption")
+        if preceding_table_page == number - 1 and paths:
+            signals.append("table_continuation_candidate")
+        if printed_tables:
+            preceding_table_page = number
         if images:
             signals.append("pdf_image")
         if drawings:
@@ -778,14 +884,16 @@ def add_automatic_crops(prepared, detector, progress):
         if not signals and number not in native:
             signals.append("native_geometry_unavailable")
         if signals:
-            targets.append((layout, captions, geometry, images, drawings, paths, signals))
+            targets.append((layout, captions, table_labels, geometry, images, drawings, paths, signals))
     outcomes = []
     discovered = []
     error = None
     model_pages = 0
-    for index, (layout, captions, geometry, images, drawings, paths, signals) in enumerate(targets, 1):
+    previous_table = None
+    previous_page = None
+    for index, (layout, captions, table_labels, geometry, images, drawings, paths, signals) in enumerate(targets, 1):
         page = layout["page"]
-        progress(f"Finding figures ({index}/{len(targets)})", 8 + index * 6 // len(targets))
+        progress(f"Finding artwork and tables ({index}/{len(targets)})", 8 + index * 6 // len(targets))
         detections = []
         if error is None:
             try:
@@ -814,6 +922,15 @@ def add_automatic_crops(prepared, detector, progress):
         spans = [span.evidence()["bbox_pt"] for span in text]
         prose = protected_prose(text, report["layout"].get("typical_body_font"))
         bands = prepared.profile.reading_order.get(page, ())
+        if table_labels or (previous_table and previous_page == page - 1):
+            table_results, previous_table = apply_page_tables(
+                prepared, page, table_labels, table_candidates(tables, paths, spans), geometry, caption_boxes,
+                bands, text, spans, prose, previous_table if previous_page == page - 1 else None,
+            )
+            outcomes.extend(table_results)
+        else:
+            previous_table = None
+        previous_page = page
         excluded = [*caption_boxes, *(region.box for region in prepared.regions.get(page, ()))]
         boundaries = boundary_candidates(detections, page_candidates, excluded, spans)
         if captions:
@@ -920,6 +1037,6 @@ def record_crop(result, match, description):
 
 def apply_crop(prepared, result):
     prepared.regions.setdefault(result["page"], []).append(
-        Region(result["bbox_pt"], result["caption"], result["description"])
+        Region(result["bbox_pt"], result["caption"], result["description"], continued=result.get("continued", False))
     )
     result["status"] = "applied"

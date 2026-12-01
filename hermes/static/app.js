@@ -68,7 +68,7 @@ function renderResult(job) {
   progress.hidden = !["queued", "running"].includes(job.status);
   showMessage("job-error", job.error || "");
   showMessage("crop-warning", job.crop_error
-    ? `Automatic figure detection stopped. The EPUB is ready. See the review report for figure decisions. ${job.crop_error}`
+    ? `Automatic crop detection stopped. The EPUB is ready. See the review report for crop decisions. ${job.crop_error}`
     : "");
   const diagnosticLog = byId("diagnostic-log");
   diagnosticLog.hidden = !job.diagnostic_log;

@@ -3,7 +3,7 @@ import re
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from .crop_detection import caption_box, caption_description, choose_crop, figure_captions
+from .crop_detection import caption_box, caption_description, choose_crop, numbered_captions
 from .inspection import poppler_directory, run_poppler
 from .layout import normalized_heading
 from .profiles import BLOCK_ID
@@ -43,7 +43,7 @@ def layout_items(report, profile):
                 if item["action"] == "accept"}
     return [
         item for item in report.get("review_report", {}).get("unresolved", [])
-        if item["flag"] != "caption_not_matched"
+        if item["flag"] not in ("caption_not_matched", "ambiguous_line_end_hyphen")
         and (item["block_id"], item["flag"]) not in accepted
     ]
 
@@ -113,8 +113,8 @@ def review_items(analysis, profile, epub_path):
     for layout in analysis.get("layout", {}).get("pages", []):
         page = layout["page"]
         for candidate in layout["caption_candidates"]:
-            if candidate["type"] == "figure" and not candidate["possible_inline_reference"]:
-                caption = f'Figure {candidate["label"]}'
+            if candidate["type"] in ("figure", "table") and not candidate["possible_inline_reference"]:
+                caption = f'{candidate["type"].title()} {candidate["label"]}'
                 description = caption_description(caption, candidate) if candidate.get("text") else caption
                 candidates.setdefault(region_key(page, caption), (caption, description))
     for key, region in registered.items():
@@ -137,7 +137,7 @@ def review_items(analysis, profile, epub_path):
         if packaged and asset not in uncertain and (region or outcome.get("status") == "applied"):
             continue
         items.append({
-            "page": page, "kind": "figure", "caption": caption,
+            "page": page, "kind": "table" if caption.startswith("Table ") else "figure", "caption": caption,
             "bbox_pt": box if packaged else None, "description": crop.get("description") or fallback,
             "asset": asset if packaged else None, "unlabelled": bool(crop.get("unlabelled")),
             "reason": "caption_not_matched" if asset in uncertain else outcome.get("reason", "missing_crop"),
@@ -158,13 +158,13 @@ def revised_profile(analysis, baseline, latest, candidates, payload):
     edited = set()
     for change in changes:
         if not isinstance(change, dict):
-            raise ValueError("Send crop coordinates for each selected figure.")
+            raise ValueError("Send crop coordinates for each selected item.")
         page, caption = change.get("page"), change.get("caption")
         if type(page) is not int or not isinstance(caption, str):
             raise ValueError("Choose a crop to update.")
         key = region_key(page, caption)
         if key in edited:
-            raise ValueError("Each figure can be corrected only once per rebuild.")
+            raise ValueError("Each crop can be corrected only once per rebuild.")
         selected = available.get(key)
         if selected is None:
             raise ValueError("This crop is unavailable for editing.")
@@ -175,7 +175,8 @@ def revised_profile(analysis, baseline, latest, candidates, payload):
             raise ValueError("This crop changed in a newer conversion. Open that conversion to edit it.")
         region = {
             **regions.get(key, {}),
-            "page": page, "kind": selected.get("kind", "figure"), "caption": selected["caption"],
+            "page": page, "kind": "figure" if selected.get("kind") == "table" else selected.get("kind", "figure"),
+            "caption": selected["caption"],
             "bbox_pt": change.get("bbox_pt"), "description": description.strip(),
         }
         if selected.get("unlabelled"):
@@ -193,18 +194,19 @@ def revised_profile(analysis, baseline, latest, candidates, payload):
         for region in regions_on_page:
             if (region_key(page, region.caption) in edited
                     and any(intersects(region.box, box) for box in protected.get(page, ()))):
-                raise ValueError(f"A crop on PDF page {page} overlaps a figure that already passed the crop check.")
+                raise ValueError(f"A crop on PDF page {page} overlaps another crop that already passed review.")
     return profile
 
 
 def suggest_crop(detector, source, analysis, page, label, poppler_bin):
     if type(page) is not int or not 1 <= page <= analysis["page_count"] or not isinstance(label, str):
-        raise ValueError("Choose a figure with a detected caption.")
+        raise ValueError("Choose an item with a detected caption.")
     layout = analysis["layout"]["pages"][page - 1]
-    captions = [(name, entry) for name, entry in figure_captions(layout)
+    kind = "table" if normalized_heading(label).startswith("table ") else "figure"
+    captions = [(name, entry) for name, entry in numbered_captions(layout, kind)
                 if normalized_heading(name) == normalized_heading(label)]
     if len(captions) != 1:
-        raise ValueError("This figure does not have a unique detected caption.")
+        raise ValueError("This item does not have a unique detected caption.")
     name, caption = captions[0]
     for item in analysis.get("automatic_crops", {}).get("items", []):
         if item["page"] == page and item["caption"] == name and "bbox_pt" in item:

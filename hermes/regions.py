@@ -23,6 +23,7 @@ class Region:
     kind: str = "figure"
     mathml: str | None = None
     unlabelled: bool = False
+    continued: bool = False
 
 
 def read_regions(path, report):
@@ -178,6 +179,8 @@ def build_region(region, source, page, fonts, directory):
     data = {"caption_label": region.caption, "description": region.description}
     if region.unlabelled:
         data["unlabelled"] = True
+    if region.continued:
+        data["continued"] = True
     if region.kind == "equation":
         check_equation_bounds(region.box, read_spans(page, fonts), number)
         data["image_base64"] = render_crop(source, number, region.box, directory)
@@ -206,7 +209,7 @@ def attach_captions(blocks):
     for block in blocks:
         if block["kind"] not in ("table", "figure"):
             continue
-        if block["asset"].get("unlabelled"):
+        if block["asset"].get("unlabelled") or block["asset"].get("continued"):
             continue
         page = block["source_regions"][0]["page"]
         matches = captions[page, normalized_heading(block["asset"]["caption_label"])]

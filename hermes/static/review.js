@@ -52,7 +52,7 @@ function updateDraftControls() {
     reviewSelect.options[index].textContent = `${item.caption} · page ${item.page}${drafts.has(cropKey(item)) ? " · draft" : ""}`;
   });
   const item = items[Number(reviewSelect.value)];
-  byId("review-draft-count").textContent = `${drafts.size} of ${items.length} figures ready to rebuild.`;
+  byId("review-draft-count").textContent = `${drafts.size} of ${items.length} crops ready to rebuild.`;
   discardCrop.disabled = !item || !geometry || !drafts.has(cropKey(item)) || saving;
   saveRevision.disabled = !drafts.size || saving;
   reviewSelect.disabled = saving;
@@ -149,9 +149,9 @@ async function loadFigure() {
     byId("review-comparison").hidden = false;
     setCrop(draft ? draft.bbox_pt : item.bbox_pt);
     updateDraftControls();
-    suggestCrop.hidden = !modelAvailable || item.kind !== "figure" || item.unlabelled;
+    suggestCrop.hidden = !modelAvailable || item.unlabelled;
     suggestCrop.disabled = false;
-    showMessage("review-message", "Draw a crop, then select another figure or rebuild when ready.");
+    showMessage("review-message", "Draw a crop, then select another item or rebuild when ready.");
   } catch (error) {
     if (requestId === loading) showMessage("review-error", error.message);
   }
@@ -181,7 +181,7 @@ byId("open-review").addEventListener("click", async () => {
     updateDraftControls();
     reviewForm.hidden = !items.length;
     if (items.length) await loadFigure();
-    else showMessage("review-message", "No detected figures need a crop check.");
+    else showMessage("review-message", "No figures or tables need a crop check.");
   } catch (error) {
     if (requestId === loading) showMessage("review-message", error.message);
   }
@@ -198,7 +198,7 @@ suggestCrop.addEventListener("click", async () => {
   const draft = JSON.stringify(cropValues());
   suggestCrop.disabled = true;
   showMessage("review-error", "");
-  showMessage("review-message", "Finding the figure locally…");
+  showMessage("review-message", "Finding the crop locally…");
   try {
     const {suggestion} = await request(`/api/jobs/${reviewJob}/review/suggestion`, {
       method: "POST", headers: { "Content-Type": "application/json" },

@@ -75,7 +75,8 @@ def mark_indented_passages(lines, body_bounds, size):
                 result[offset] = reflow(tail, "quote_credit")
 
     for index, intro in enumerate(lines[:-1]):
-        if result[index].kind != "paragraph" or not intro.text.endswith(":"):
+        introduction = "".join(run.text for run in intro.runs if "sup" not in run.styles).rstrip()
+        if result[index].kind != "paragraph" or not introduction.endswith(":"):
             continue
         first = result[index + 1]
         left = first.bbox[0]
@@ -96,4 +97,43 @@ def mark_indented_passages(lines, body_bounds, size):
                 and lines[end].flow_top - first.flow_top <= size * 1.4):
             continue
         result[index + 1:end] = [reflow(line, "inset") for line in lines[index + 1:end]]
+    bullet = None
+    for index, line in enumerate(result):
+        if line.kind == "list_item" and line.marker and not line.marker.isdecimal():
+            bullet = line
+        elif (bullet and line.kind == "review" and line.font == bullet.font
+              and size * .35 <= line.bbox[0] - bullet.bbox[0] <= size * 2
+              and 0 < line.flow_top - result[index - 1].flow_top <= size * 1.45):
+            result[index] = reflow(line, "paragraph")
+        else:
+            bullet = None
+    for start, end in small_prose_passages(result, size):
+        result[start:end] = [reflow(line, "inset") for line in result[start:end]]
     return result
+
+
+def small_prose_passages(lines, size):
+    start = 0
+    while start < len(lines):
+        first = lines[start]
+        if first.kind != "review" or not first.font:
+            start += 1
+            continue
+        end = start + 1
+        while end < len(lines):
+            line = lines[end]
+            if (line.kind != "review" or line.font != first.font
+                    or abs(line.bbox[0] - first.bbox[0]) > size * 1.6
+                    or not size * .65 <= line.flow_top - lines[end - 1].flow_top <= size * 1.7):
+                break
+            end += 1
+        if end - start >= 2:
+            passage = lines[start:end]
+            right = max(line.bbox[2] for line in passage)
+            wrapped = sum(line.bbox[2] >= right - size * 1.4 and len(line.text.split()) >= 8
+                          and not STOP.search(line.text) for line in passage[:-1])
+            two_line_sentence = (len(passage) == 2 and wrapped == 1 and len(first.text.split()) >= 11
+                                 and first.bbox[2] - first.bbox[0] >= size * 12)
+            if (wrapped >= 2 or two_line_sentence) and any(STOP.search(line.text) for line in passage):
+                yield start, end
+        start = end

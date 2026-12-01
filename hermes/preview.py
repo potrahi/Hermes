@@ -341,6 +341,9 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
             yield caption_line
         elif code:
             yield Line(number, bbox, flow_top, (Run(code[0]),), "code", code_pitch=code[1])
+        elif marker and marker[1]:
+            yield Line(number, bbox, flow_top, strip_marker(runs, marker.end()), "list_item",
+                       marker=marker[1], font=spans[0].font)
         elif is_technical_row(spans, size):
             prose_font = spans[0].font if all(span.font and not MONOSPACE.search(span.font[0]) for span in spans) and not any(
                 right.left - left.left - left.width > size * 2.6 for left, right in zip(spans, spans[1:])
@@ -396,7 +399,8 @@ def is_running_label(text, box, height, *, small_type=False, last_row=True):
     if box[3] > height * margin and box[1] < height * (1 - margin):
         return False
     text = re.sub(r"\s+", " ", text).strip()
-    if last_row and box[1] >= height * (1 - margin):
+    at_top = box[3] <= height * margin
+    if at_top or (last_row and box[1] >= height * (1 - margin)):
         for separator in re.finditer(r"[|–—-]", text):
             sides = text[:separator.start()].strip(), text[separator.end():].strip()
             for number, title in (sides, sides[::-1]):
@@ -406,6 +410,10 @@ def is_running_label(text, box, height, *, small_type=False, last_row=True):
         # A standalone capital can be an index letter rather than a folio.
         return not (len(text) == 1 and text.isupper())
     if small_type and "".join(text.casefold().split()) in RUNNING_TITLES:
+        return True
+    if at_top and small_type and re.fullmatch(r"(?:preface|foreword) for the .+ edition", text.casefold()):
+        return True
+    if at_top and small_type and re.fullmatch(r"chapter\d+", "".join(text.casefold().split())):
         return True
     # Publishers print a page number on either side of the running title.
     text = re.sub(r"\s*\|\s*", " ", text)
@@ -571,6 +579,8 @@ def passage_paragraph_break(kind, previous, line, size):
     if kind == "endorsement":
         return gap > size * 1.32
     type_size = previous.font[1] if previous.font else size
+    if kind == "inset" and line.bbox[0] - previous.bbox[0] >= type_size * .75:
+        return True
     return gap > max(type_size * 1.6, previous.bbox[3] - previous.bbox[1] + type_size * .35)
 
 

@@ -9,9 +9,10 @@ from hermes.crop_boundaries import extend_edge
 from hermes.crop_detection import (
     CropDetector, Detection, add_automatic_crops, assign_crops, boundary_candidates, choose_crop, panel_groups,
     complete_label_frame, recover_drawing_crop, recover_visible_figure, repair_edges, search_pdf_objects,
-    search_typeset_figure,
+    include_table_note, search_typeset_figure, table_candidates,
 )
 from hermes.figure_discovery import drawing_groups, figure_candidates, page_frame, pdf_box
+from hermes.layout import Span
 from hermes.profiles import BookProfile
 from hermes.regions import Region
 
@@ -22,6 +23,35 @@ PAGE = {"width_pt": 400, "height_pt": 600}
 
 
 class CropDetectionTests(unittest.TestCase):
+    def test_captioned_short_table_uses_its_drawn_header_and_bottom_rule(self):
+        table = {**CAPTION, "type": "table", "bbox_pt": [60, 120, 180, 132]}
+        paths = [(60, 138, 150, 152), (150, 138, 250, 152),
+                 (59.75, 166, 150.25, 166.5), (149.75, 166, 250.25, 166.5)]
+        spans = [(63, 140, 100, 150), (153, 140, 185, 150), (65, 155, 110, 165)]
+        candidates = table_candidates([], paths, spans)
+        crop, reason = choose_crop(candidates, table, PAGE, [table["bbox_pt"]])
+        self.assertIsNone(reason)
+        self.assertEqual(crop.label, "table")
+        self.assertEqual(crop.box, (57.75, 136, 252.25, 168.5))
+        self.assertIsNone(choose_crop(candidates, CAPTION, PAGE, [CAPTION["bbox_pt"]])[0])
+
+    def test_native_figure_keeps_adjacent_labels_but_stops_before_prose(self):
+        shape = (140, 124, 315, 224)
+        label = (78, 162, 134, 172)
+        prose = (72, 100, 315, 113)
+        context = ([], PAGE, [CAPTION["bbox_pt"]], (), [label, prose], [prose], [])
+        result = search_pdf_objects(CAPTION, [shape], context, [])
+        self.assertEqual(result.box, (76, 122, 317, 226))
+        self.assertIn("attached_side_label", result.sources)
+
+    def test_table_note_is_kept_with_its_matching_superscript(self):
+        crop = Detection((60, 120, 300, 240), 0, ("pdf_table_rules",), "table")
+        marker = Span("a", 64, 238, 4, 6, ("Serif", 6))
+        note = Span("An explanation of the units.", 70, 239, 120, 10, ("Serif", 8))
+        cell = Span("a", 110, 150, 4, 6, ("Serif", 6))
+        self.assertEqual(include_table_note(crop, [marker, note], PAGE), crop)
+        self.assertEqual(include_table_note(crop, [cell, marker, note], PAGE).box, (60, 120, 300, 250))
+
     def test_native_artwork_below_a_caption_stops_at_body_text(self):
         caption = {**CAPTION, "bbox_pt": [60, 70, 320, 84]}
         shapes = [(62, 90, 315, 130), (64, 150, 313, 185), (60, 239, 315, 284)]

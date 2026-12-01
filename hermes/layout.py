@@ -139,6 +139,26 @@ def body_geometry(spans, dominant_font):
     )
 
 
+def paired_top_folios(spans, height, size):
+    if not spans:
+        return []
+    ordered = sorted(spans, key=lambda span: span.top)
+    if ordered[0].top >= height * .085:
+        return []
+    top = ordered[0].top
+    header = [span for span in ordered if span.top <= top + size * .45]
+    following = ordered[len(header):]
+    if (len(header) != 2 or not following or
+            following[0].top < max(span.top + span.height for span in header) + size
+            or any(not span.font or span.font[1] > size for span in header)):
+        return []
+    for number, title in (header, header[::-1]):
+        if ((number.text.isdecimal() or roman_number(number.text) is not None)
+                and len(title.text) <= 100 and sum(char.isalpha() for char in title.text) >= 3):
+            return header
+    return []
+
+
 def profile_layout(document, fonts, bookmarks):
     bookmarks_by_page = defaultdict(list)
     for bookmark in bookmarks:
@@ -166,10 +186,14 @@ def profile_layout(document, fonts, bookmarks):
     for number, width, height, spans, edges in source_pages:
         margin_candidates = []
         body = []
+        paired = set(paired_top_folios(spans, height, interior_font[1] if interior_font else 11))
         for span, signature in edges:
             support = len(repeated_edges[signature]) if signature is not None else 0
             repeated_body_text = signature and signature[-1][0] == "repeated_margin_text" and span.font == interior_font
-            if support >= MIN_REPEATED_PAGES and not repeated_body_text:
+            if span in paired:
+                margin_candidates.append({**span.evidence(), "edge": "top", "matching_pages": 1,
+                                          "signal": "paired_top_folio"})
+            elif support >= MIN_REPEATED_PAGES and not repeated_body_text:
                 margin_candidates.append({
                     **span.evidence(), "edge": signature[0], "matching_pages": support,
                     "signal": signature[-1][0],

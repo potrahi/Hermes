@@ -121,7 +121,8 @@ def page_inventory(prepared, blocks, sections, contents_pages=()):
         fallback[page] = "printed_contents"
     for entry in automatic.get("items", []):
         if entry["status"] != "applied":
-            fallback.setdefault(entry["page"], "figure_crop_needs_review")
+            reason = "table_crop_needs_review" if entry.get("kind") == "table" else "figure_crop_needs_review"
+            fallback.setdefault(entry["page"], reason)
     for entry in automatic.get("discovery", {}).get("pages", []):
         page = entry["page"]
         if "figure_caption" in entry["signals"] or page in fallback:

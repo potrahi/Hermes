@@ -10,7 +10,6 @@ const layoutAccept = byId("accept-layout-review");
 const layoutLabels = {
   technical_content_pending: "Technical material",
   monospace_content_needs_review: "Code formatting",
-  ambiguous_line_end_hyphen: "Word split at a line break",
   ocr_text_needs_review: "Text recovered by OCR",
   equation_preserved_as_image: "Equation preserved as an image",
 };
