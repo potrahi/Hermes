@@ -43,6 +43,7 @@ REFLOW_CSS = """
 .endorsement-credit { text-align: end; margin: .25em 0 1.5em }
 .quotation, .indented-passage { margin: .85em 0 .85em 1.35em }
 .quotation > p, .indented-passage > p { margin: 0 }
+.quotation > p + p, .indented-passage > p + p { margin-top: .6em }
 .quote-credit { text-align: end; margin: .25em 0 1em 1.35em }
 pre.code-block { white-space: pre; overflow-x: auto; overflow-wrap: normal; font-family: monospace }
 [role="doc-footnote"] { font-size: .9em; margin: .45em 0 }
@@ -72,6 +73,7 @@ class PreviewSource:
     callout_icons: dict = field(default_factory=dict)
     automatic_columns: dict = field(default_factory=dict)
     front_matter: dict = field(default_factory=dict)
+    word_neighbors: set = field(default_factory=set)
 
 
 def prepare_source(source, poppler_bin, region_file, profile_file):
@@ -82,9 +84,12 @@ def prepare_source(source, poppler_bin, region_file, profile_file):
     regions = read_regions(region_file, report) if region_file is not None else profile.regions
     metadata = {**report["metadata"], **profile.metadata}
     words = set()
+    neighbors = set()
     for element in document.iterfind(".//text"):
-        text = normalize_prose("".join(element.itertext())).casefold().replace("‐", "-").replace("‑", "-")
-        words.update(WORD.findall(text))
+        text = normalize_prose("".join(element.itertext())).strip().casefold().replace("‐", "-").replace("‑", "-")
+        tokens = WORD.findall(re.sub(r"[\w-]+-$", "", text))
+        words.update(tokens)
+        neighbors.update(zip(tokens, tokens[1:]))
     pages = document.findall("page")
     typical = report["layout"]["typical_body_font"]
     automatic_columns = detect_page_columns(pages, report["layout"]["pages"], report["bookmarks"], fonts,
@@ -98,7 +103,7 @@ def prepare_source(source, poppler_bin, region_file, profile_file):
     if front_matter:
         report["front_matter"] = front_matter
     return PreviewSource(source, poppler_bin, report, pages, fonts, profile, regions, metadata, words,
-                         automatic_columns=automatic_columns, front_matter=front_matter)
+                         automatic_columns=automatic_columns, front_matter=front_matter, word_neighbors=neighbors)
 
 
 def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_images=False, skip_pages=()):
@@ -147,7 +152,8 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
         if source.front_matter.get(number) == "endorsements" and not source.regions.get(number):
             rows = page_rows(page, source.fonts, layout, size).get((0, 0), ())
             lines = endorsement_lines(rows, number, size)
-            assemble_blocks(blocks, lines, layout, size, source.words, continue_page=False)
+            assemble_blocks(blocks, lines, layout, size, source.words, continue_page=False,
+                            dictionary=dictionary, neighbors=source.word_neighbors)
             continue
         page_regions = list(source.regions.get(number, ()))
         reference_kind, detected = source.automatic_columns.get(number, (None, ()))
@@ -226,7 +232,8 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
             if page_regions:
                 lines.sort(key=lambda line: line.flow_top)
             assemble_blocks(blocks, lines, layout, group_sizes.get(group, size), source.words,
-                            continue_page=not flow or bool(flow.conflicts), dictionary=dictionary)
+                            continue_page=not flow or bool(flow.conflicts), dictionary=dictionary,
+                            neighbors=source.word_neighbors)
 
     for block in blocks:
         if block["kind"] == "code":
@@ -335,7 +342,10 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
         elif code:
             yield Line(number, bbox, flow_top, (Run(code[0]),), "code", code_pitch=code[1])
         elif is_technical_row(spans, size):
-            yield Line(number, bbox, flow_top, row_runs(row, size, raw=True), "review")
+            prose_font = spans[0].font if all(span.font and not MONOSPACE.search(span.font[0]) for span in spans) and not any(
+                right.left - left.left - left.width > size * 2.6 for left, right in zip(spans, spans[1:])
+            ) else None
+            yield Line(number, bbox, flow_top, row_runs(row, size, raw=True), "review", font=prose_font)
         elif marker:
             yield Line(number, bbox, flow_top, strip_marker(runs, marker.end()), "list_item",
                        marker=marker[2] or marker[1])
@@ -461,7 +471,7 @@ def fallback_heading(span, text, typical, size):
     )
 
 
-def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True, dictionary=()):
+def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True, dictionary=(), neighbors=()):
     lines = list(lines)
     spacing = line_spacing(lines, size)
     body_bounds = layout["body_horizontal_bounds_pt"]
@@ -475,10 +485,10 @@ def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True, d
             if current["kind"] == "code":
                 current["code_lines"].append(line)
             elif (current["kind"] == "review" or (current["kind"] == "caption" and line.marker)
-                  or (current["kind"] == "endorsement" and line.flow_top - previous.flow_top > size * 1.32)):
+                  or passage_paragraph_break(current["kind"], previous, line, size)):
                 current["runs"].append(Run("\n"))
                 current["runs"].extend(line.runs)
-            elif append_line(current["runs"], line.runs, words, dictionary):
+            elif append_line(current["runs"], line.runs, words, dictionary, neighbors):
                 if "ambiguous_line_end_hyphen" not in current["review_flags"]:
                     current["review_flags"].append("ambiguous_line_end_hyphen")
             add_region(current["source_regions"], line)
@@ -531,8 +541,8 @@ def same_block(block, previous, line, spacing, size, body_bounds):
         return line.kind == "review" and gap <= size * 2.3
     if kind in ("endorsement", "endorsement_credit"):
         return line.kind == kind and 0 < gap <= size * 1.7
-    if kind in ("quotation", "inset"):
-        return line.kind == kind and 0 < gap <= size * 1.65
+    if kind in ("quotation", "quote_credit", "inset"):
+        return line.kind == kind and 0 < gap <= size * 1.85
     if kind == "caption":
         left = previous.caption_body_left if previous.caption_body_left is not None else previous.bbox[0]
         if line.kind == "paragraph" and line.caption_body_left is not None and line.caption_body_left == left:
@@ -552,6 +562,16 @@ def same_block(block, previous, line, spacing, size, body_bounds):
     # of the bounding box that includes the large initial.
     previous_left = previous.flow_left if previous.flow_left is not None else previous.bbox[0]
     return line.bbox[0] - previous_left < size * 0.72
+
+
+def passage_paragraph_break(kind, previous, line, size):
+    if kind not in ("endorsement", "quotation", "inset") or not STOP.search(previous.text):
+        return False
+    gap = line.flow_top - previous.flow_top
+    if kind == "endorsement":
+        return gap > size * 1.32
+    type_size = previous.font[1] if previous.font else size
+    return gap > max(type_size * 1.6, previous.bbox[3] - previous.bbox[1] + type_size * .35)
 
 
 def add_region(regions, line):
@@ -690,15 +710,13 @@ def render_blocks(blocks, *, image_sources=None, link_target=None, contents=""):
             attributes += ' class="caption"'
         if block["kind"] == "index_entry":
             attributes += f' class="index-entry index-indent-{block["level"]}"'
-        if block["kind"] == "endorsement":
+        if block["kind"] in ("endorsement", "quotation", "inset"):
             paragraphs = "".join(f"<p>{paragraph}</p>" for paragraph in text.split("\n"))
-            return f'<blockquote {attributes} class="endorsement">{paragraphs}</blockquote>'
+            kind = block["kind"]
+            wrapper, css_class = ("div", "indented-passage") if kind == "inset" else ("blockquote", kind)
+            return f'<{wrapper} {attributes} class="{css_class}">{paragraphs}</{wrapper}>'
         if block["kind"] == "endorsement_credit":
             attributes += ' class="endorsement-credit"'
-        if block["kind"] == "quotation":
-            return f'<blockquote {attributes} class="quotation"><p>{text}</p></blockquote>'
-        if block["kind"] == "inset":
-            return f'<div {attributes} class="indented-passage"><p>{text}</p></div>'
         if block["kind"] == "quote_credit":
             attributes += ' class="quote-credit"'
         return f"<{tag} {attributes}>{text}</{tag}>"

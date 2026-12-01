@@ -1,9 +1,10 @@
 import re
 from dataclasses import replace
 
+from .prose import STOP, normalize_prose
+
 
 ATTRIBUTION = re.compile(r"^[—–]\s*\S")
-PROSE = {"paragraph", "review"}
 
 
 def mostly_italic(line):
@@ -12,47 +13,87 @@ def mostly_italic(line):
     return letters > 0 and emphasized >= letters * .8
 
 
+def prose_line(line):
+    return line.kind == "paragraph" or (
+        line.kind == "review" and (line.font is not None or mostly_italic(line))
+    )
+
+
+def reflow(line, kind):
+    runs = tuple(replace(run, text=re.sub(r"\s+", " ", normalize_prose(run.text))) for run in line.runs)
+    return replace(line, kind=kind, runs=runs)
+
+
 def mark_indented_passages(lines, body_bounds, size):
     if not body_bounds:
         return lines
     result = list(lines)
     body_left = body_bounds[0]
     for index, credit in enumerate(lines):
-        if index == 0 or credit.kind not in PROSE or not ATTRIBUTION.match(credit.text):
+        if not prose_line(credit) or not ATTRIBUTION.match(credit.text):
+            continue
+        if index == 0:
+            if (len(lines) > 1 and credit.font and credit.font[1] < size
+                    and credit.bbox[0] >= body_left + size * 1.25
+                    and prose_line(lines[1]) and lines[1].bbox[0] >= body_left + size * .85):
+                result[index] = reflow(credit, "quote_credit")
             continue
         previous = lines[index - 1]
         left = previous.bbox[0]
         if credit.bbox[0] < left - size * .5 or left < body_left + size * .85:
             continue
+        # A regular-weight quotation needs matching small type and a visibly inset body.
+        italic = mostly_italic(previous)
+        if not italic and (not previous.font or previous.font[1] > size - 1
+                           or not credit.font or abs(previous.font[1] - credit.font[1]) > .75):
+            continue
         start = index
         for offset in range(index - 1, -1, -1):
             line = lines[offset]
-            if (line.kind not in PROSE or not mostly_italic(line) or abs(line.bbox[0] - left) > size * .45
-                    or not 0 < lines[offset + 1].flow_top - line.flow_top <= size * 1.7):
+            matches = mostly_italic(line) if italic else bool(
+                line.font and abs(line.font[1] - previous.font[1]) <= .75
+            )
+            following = lines[offset + 1]
+            aligned = (abs(line.bbox[0] - left) <= size * .55
+                       or (offset < index - 1 and abs(line.bbox[2] - following.bbox[2]) <= size * .55))
+            if (not prose_line(line) or not matches or not aligned or ATTRIBUTION.match(line.text)
+                    or not 0 < following.flow_top - line.flow_top <= size * 1.85):
                 break
             start = offset
         if start < index:
-            result[start:index] = [replace(line, kind="quotation") for line in lines[start:index]]
-            result[index] = replace(credit, kind="quote_credit")
+            result[start:index] = [reflow(line, "quotation") for line in lines[start:index]]
+            result[index] = reflow(credit, "quote_credit")
+            for offset in range(index + 1, len(lines)):
+                tail = lines[offset]
+                preceding = lines[offset - 1]
+                if (not prose_line(tail) or not tail.font or not credit.font
+                        or abs(tail.font[1] - credit.font[1]) > .75 or ATTRIBUTION.match(tail.text)
+                        or abs(tail.bbox[0] - credit.bbox[0]) > size * .45
+                        or not 0 < tail.flow_top - preceding.flow_top <= size * 1.45
+                        or STOP.search(preceding.text)):
+                    break
+                result[offset] = reflow(tail, "quote_credit")
 
     for index, intro in enumerate(lines[:-1]):
         if result[index].kind != "paragraph" or not intro.text.endswith(":"):
             continue
         first = result[index + 1]
         left = first.bbox[0]
-        if (first.kind != "paragraph" or left < min(intro.bbox[0], body_left) + size * 1.25
+        if (first.kind not in ("paragraph", "review") or not prose_line(first)
+                or left < min(intro.bbox[0], body_left) + size * 1.25
                 or not size * .8 <= first.flow_top - intro.flow_top <= size * 3):
             continue
         end = index + 2
         while end < len(lines):
             line = result[end]
-            if (line.kind != "paragraph" or abs(line.bbox[0] - left) > size * .45
-                    or line.flow_top - lines[end - 1].flow_top > size * 1.65):
+            if (line.kind not in ("paragraph", "review") or not prose_line(line)
+                    or abs(line.bbox[0] - left) > size * .45
+                    or line.flow_top - lines[end - 1].flow_top > size * 1.85):
                 break
             end += 1
         # A normal first-line indent is followed immediately by a line at the body margin.
         if (end == index + 2 and end < len(lines) and result[end].kind == "paragraph"
                 and lines[end].flow_top - first.flow_top <= size * 1.4):
             continue
-        result[index + 1:end] = [replace(line, kind="inset") for line in lines[index + 1:end]]
+        result[index + 1:end] = [reflow(line, "inset") for line in lines[index + 1:end]]
     return result

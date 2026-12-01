@@ -25,6 +25,8 @@ CODE_CUE = re.compile(
 STOP = re.compile(r"""[.!?][”’"'\])]*$""")
 LINE_END_WORD = re.compile(rf"({WORD.pattern})([-‐‑\u00ad])$")
 ENGLISH_DICTIONARY = Path(__file__).resolve().parents[1] / "models" / "cmudict" / "cmudict.dict"
+SUSPENDED_COMPOUND = re.compile(rf"^(?:and|or|to)\s+({WORD.pattern})", re.I)
+BOUND_PREFIXES = {"de", "dis", "mis", "non", "over", "pre", "re", "un", "under"}
 PATH_EXAMPLE = re.compile(r"(?i)(?:/[\w.-]+/|[a-z][\w+.-]*://)\S+")
 COUNTED_PATH = re.compile(r"\s*\d+\s+/\S*\s*")
 
@@ -266,28 +268,63 @@ def english_words():
     if not ENGLISH_DICTIONARY.is_file():
         return frozenset()
     with ENGLISH_DICTIONARY.open(encoding="utf-8") as source:
-        return frozenset(word for line in source if (word := line.split(" ", 1)[0].split("(")[0]).isalpha())
+        return frozenset(word for line in source if WORD.fullmatch(word := line.split(" ", 1)[0].split("(")[0]))
 
 
-def append_line(runs, next_runs, words, dictionary=()):
+def word_break(previous, following, tail, head, words, dictionary, neighbors):
+    prefix, character = tail.groups()
+    left, right = (part.casefold().replace("‐", "-").replace("‑", "-") for part in (prefix, head[0]))
+    joined, hyphenated = left + right, f"{left}-{right}"
+    if character == "\u00ad":
+        return "join"
+    if character == "‑":
+        return "keep"
+    suspended = SUSPENDED_COMPOUND.match(following)
+    if (suspended and (left in dictionary or left in words or left == "mid" or left in BOUND_PREFIXES)
+            and any(mark in suspended[1] for mark in ("-", "‐", "‑"))):
+        return "space"
+    if joined in words and hyphenated in words:
+        before = WORD.findall(previous[:tail.start()].casefold())
+        after = WORD.findall(following[head.end():].casefold())
+        options = [variant for variant in (joined, hyphenated) if (
+            (before and (before[-1], variant) in neighbors) or (after and (variant, after[0]) in neighbors)
+        )]
+        if len(options) == 1:
+            return "join" if options[0] == joined else "keep"
+        return "review"
+    if hyphenated in words:
+        return "keep"
+    if joined in words:
+        return "join"
+    if hyphenated in dictionary:
+        return "review" if joined in dictionary else "keep"
+    # Publishers often use the distinct U+2010 glyph for a discretionary line break.
+    if character == "‐":
+        return "join"
+    known_parts = all(len(part) >= 2 and part in dictionary for part in hyphenated.split("-"))
+    if joined in dictionary and min(len(left), len(right)) >= 2 and not known_parts:
+        return "join"
+    if known_parts and joined not in dictionary and (
+        left not in BOUND_PREFIXES or sum(term.startswith(f"{left}-") for term in words) >= 3
+    ):
+        return "keep"
+    return "review"
+
+
+def append_line(runs, next_runs, words, dictionary=(), neighbors=()):
     previous = "".join(run.text for run in runs)
     following = "".join(run.text for run in next_runs)
     tail = LINE_END_WORD.search(previous)
     head = WORD.match(following)
     uncertain = False
     if tail and head and "code" not in runs[-1].styles and "code" not in next_runs[0].styles:
-        prefix, character = tail.groups()
-        left, right = (part.casefold().replace("‐", "-").replace("‑", "-") for part in (prefix, head[0]))
-        joined, hyphenated = left + right, f"{left}-{right}"
-        known_compound = hyphenated in words or character == "‑"
-        # A known spelling and an incomplete fragment corroborate ordinary print hyphens.
-        dictionary_join = (joined in dictionary and (left not in dictionary or right not in dictionary)
-                           and right.isalpha() and left.isalpha() and min(len(left), len(right)) >= 2)
-        if character == "\u00ad" or (not known_compound and (joined in words or dictionary_join or character == "‐")):
+        decision = word_break(previous, following, tail, head, words, dictionary, neighbors)
+        if decision == "join":
             last = runs[-1]
             runs[-1] = replace(last, text=last.text[:-1])
-        elif not known_compound:
-            uncertain = True
+        elif decision == "space":
+            runs.append(Run(" "))
+        uncertain = decision == "review"
     elif not previous.endswith("/") or not following[:1].isupper():
         runs.append(Run(" "))
     runs.extend(next_runs)

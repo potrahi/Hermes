@@ -4,8 +4,8 @@ from xml.etree.ElementTree import Element, SubElement, fromstring
 from hermes.callouts import find_callouts
 from hermes.layout import Span, profile_layout, read_spans
 from hermes.links import resolve_links
-from hermes.preview import assemble_blocks, classify_rows, follows_caption, is_running_label, render_blocks
 from hermes.passages import mark_indented_passages
+from hermes.preview import assemble_blocks, classify_rows, follows_caption, is_running_label, render_blocks
 from hermes.prose import Line, Run, append_line, page_rows
 from hermes.regions import attach_captions
 
@@ -23,10 +23,29 @@ class ProseRegressionTests(unittest.TestCase):
             self.assertEqual(append_line(runs, [Run(right)], words, dictionary), review)
             self.assertEqual("".join(run.text for run in runs), expected)
 
+    def test_confirmed_compounds_and_suspended_hyphens_leave_the_review_queue(self):
+        examples = (
+            ("a well-", "developed practice", {"well", "developed"}, "a well-developed practice"),
+            ("a mid-", "to senior-level role", set(), "a mid- to senior-level role"),
+        )
+        for prefix, suffix, dictionary, expected in examples:
+            runs = [Run(prefix)]
+            self.assertFalse(append_line(runs, [Run(suffix)], set(), dictionary))
+            self.assertEqual("".join(run.text for run in runs), expected)
+
+        words = {"recover", "re-cover"}
+        runs = [Run("can re-")]
+        self.assertFalse(append_line(runs, [Run("cover data")], words, neighbors={("recover", "data")}))
+        self.assertEqual("".join(run.text for run in runs), "can recover data")
+        runs = [Run("may re-")]
+        self.assertTrue(append_line(runs, [Run("cover this")], words))
+        self.assertEqual("".join(run.text for run in runs), "may re-cover this")
+
     def test_signed_quote_and_colon_introduced_inset_keep_their_structure(self):
         layout = {"body_horizontal_bounds_pt": [70, 430]}
         def line(left, top, value, styles=(), kind="paragraph"):
-            return Line(2, (left, top, left + 150, top + 10), top, (Run(value, styles),), kind)
+            return Line(2, (left, top, left + 150, top + 10), top, (Run(value, styles),), kind,
+                        font=("Serif", 9) if kind == "review" else ("Serif", 11))
         lines = [
             line(88, 110, "An opening quotation", ("em",), "review"),
             line(88, 122, "across two lines.", ("em",), "review"),
@@ -48,6 +67,31 @@ class ProseRegressionTests(unittest.TestCase):
         self.assertEqual(len(rendered.findall("div")), 1)
         self.assertEqual("".join(rendered.find("blockquote/p").itertext()),
                          "An opening quotation across two lines.")
+
+    def test_regular_weight_inset_quotes_reflow_as_prose(self):
+        layout = {"body_horizontal_bounds_pt": [70, 430]}
+        def line(left, top, right, text, kind="review", font=9):
+            return Line(2, (left, top, right, top + 10), top, (Run(text),), kind, font=("Serif", font))
+        lines = [
+            line(70, 85, 270, "Here is an example:", "paragraph", 11),
+            line(88, 98, 420, "The definition is"),
+            line(88, 110, 340, "continued here."),
+            line(88, 127, 340, "This is a new paragraph."),
+            line(102, 141, 320, "—The source"),
+            line(70, 152, 270, "A second example:", "paragraph", 11),
+            line(88, 165, 420, "This definition also"),
+            line(88, 177, 340, "spans two lines."),
+            line(70, 206, 396, "Normal paragraph.", "paragraph", 11),
+        ]
+        blocks = []
+        assemble_blocks(blocks, mark_indented_passages(lines, layout["body_horizontal_bounds_pt"], 11),
+                        layout, 11, set())
+        html = fromstring("<main>" + render_blocks(blocks, image_sources={}) + "</main>")
+        self.assertEqual([p.text for p in html.findall("blockquote/p")],
+                         ["The definition is continued here.", "This is a new paragraph."])
+        self.assertEqual(html.find("div/p").text, "This definition also spans two lines.")
+        self.assertIsNone(html.find("aside"))
+
     def test_recurring_symbols_pair_with_a_text_lane_on_either_side(self):
         def paragraph(top, left, right, text):
             return Line(2, (left, top, right, top + 10), top, (Run(text),), "paragraph")
