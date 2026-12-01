@@ -31,15 +31,17 @@ class ReviewTests(unittest.TestCase):
             path = Path(folder) / "test.epub"
             with ZipFile(path, "w") as archive:
                 archive.writestr("EPUB/section-001.xhtml", '<main><p>Unrelated prose</p>'
-                                 '<aside class="technical-review" id="p1-1000-1000">'
+                                 '<aside class="technical-review" id="p1-1000-1000" '
+                                 'data-review="monospace_content_needs_review">'
                                  '<p>Layout needs review · PDF 1</p>'
                                  '<pre>  a = 1\n    b = 2</pre></aside></main>')
                 archive.writestr("EPUB/section-002.xhtml",
                                  '<main><figure id="p2-1000-1000"><img alt="Formula" /></figure></main>')
                 archive.writestr("EPUB/images/p2-1000-1000.png", b"image")
             self.assertEqual(converted_block(path, "p1-1000-1000"),
-                             {"text": "  a = 1\n    b = 2", "has_image": False})
-            self.assertEqual(converted_block(path, "p2-1000-1000"), {"text": "", "has_image": True})
+                             {"text": "  a = 1\n    b = 2", "has_image": False, "preformatted": True})
+            self.assertEqual(converted_block(path, "p2-1000-1000"),
+                             {"text": "", "has_image": True, "preformatted": False})
 
     def test_uncaptioned_crop_can_be_saved_as_an_uncaptioned_revision(self):
         analysis = {

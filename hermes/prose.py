@@ -2,6 +2,8 @@ import re
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, replace
+from functools import cache
+from pathlib import Path
 from statistics import median
 
 from .layout import Span, source_span
@@ -9,16 +11,22 @@ from .layout import Span, source_span
 
 LIGATURE_GAP = re.compile(r"([ﬀ-ﬆ]) +(?=[a-z])")
 SPLIT_FF = re.compile(r"\b((?:diff|eff|aff|buff|trade-off)) (?=(?:er|ect|ort|s\b))", re.I)
-WORD = re.compile(r"[^\W\d_]+(?:[-‐][^\W\d_]+)*")
+WORD = re.compile(r"[^\W\d_]+(?:[-‐‑][^\W\d_]+)*")
 BULLET = r"[•▪■●‣◦]"
 LIST_MARKER = re.compile(rf"^(?:({BULLET})(?:\s*{BULLET})*\s*|(\d+)\.\s+)")
 REFERENCE_MARKER = re.compile(r"^\[\d+\]\s+")
 MONOSPACE = re.compile(r"mono|lettergothic|courier", re.I)
 CODE_CUE = re.compile(
-    r"""(?im)^\s*(?:[{}]\s*$|\$\s+\S|>>>\s+|(?:select\s|create\s+\w|import\s+|from\s+\S+\s+import\s))"""
+    r"""(?im)^\s*(?:[{}]\s*$|\$\s+\S|>>>\s+|(?:select|where|having|group by|order by|create|import)\s+\S"""
+    r"""|from\s+\S+\s+import\s|@prefix\s+\S+\s*<|\([^\n]*?\)\s*-\[:|\?\w+\s+:\w+"""
+    r"""|\w+\([^\n]*,[^\n]*\)\.\s*$|\$\w+\s+.*\$\w+|\w+\([^\n]*\)\s+(?:not\s+)?like\s+['"])"""
     r"""|[{};]|["'][^"'\n]+["']\s*:|\b\w+\s*=(?!=)\s*\S"""
 )
 STOP = re.compile(r"""[.!?][”’"'\])]*$""")
+LINE_END_WORD = re.compile(rf"({WORD.pattern})([-‐‑\u00ad])$")
+ENGLISH_DICTIONARY = Path(__file__).resolve().parents[1] / "models" / "cmudict" / "cmudict.dict"
+PATH_EXAMPLE = re.compile(r"(?i)(?:/[\w.-]+/|[a-z][\w+.-]*://)\S+")
+COUNTED_PATH = re.compile(r"\s*\d+\s+/\S*\s*")
 
 
 @dataclass(frozen=True)
@@ -169,12 +177,25 @@ def read_code_row(row):
         return None
     pitch = median(pitches)
     cells = []
+    previous = None
     for span, text in segments:
+        if previous and text == previous[1] and abs(span.left - previous[0].left) < .5:
+            continue
         left = round((span.left - segments[0][0].left) / pitch)
         if left > len(cells):
             cells.extend(" " * (left - len(cells)))
         cells.extend(text)
+        previous = span, text
     return "".join(cells).rstrip(), pitch
+
+
+def code_block_kind(text):
+    if CODE_CUE.search(text) or PATH_EXAMPLE.fullmatch(text):
+        return "code"
+    lines = [line for line in text.splitlines() if line.strip()]
+    if len(lines) >= 2 and all(COUNTED_PATH.fullmatch(line) for line in lines):
+        return "program_output"
+    return "review"
 
 
 def row_runs(row, body_size, raw=False):
@@ -240,22 +261,32 @@ def line_spacing(lines, size):
     return median(deltas) if deltas else size * 1.2
 
 
-def append_line(runs, next_runs, words):
+@cache
+def english_words():
+    if not ENGLISH_DICTIONARY.is_file():
+        return frozenset()
+    with ENGLISH_DICTIONARY.open(encoding="utf-8") as source:
+        return frozenset(word for line in source if (word := line.split(" ", 1)[0].split("(")[0]).isalpha())
+
+
+def append_line(runs, next_runs, words, dictionary=()):
     previous = "".join(run.text for run in runs)
     following = "".join(run.text for run in next_runs)
-    tail = re.search(r"([^\W\d_]+)([-‐\u00ad])$", previous)
-    head = re.match(r"[^\W\d_]+", following)
+    tail = LINE_END_WORD.search(previous)
+    head = WORD.match(following)
     uncertain = False
     if tail and head and "code" not in runs[-1].styles and "code" not in next_runs[0].styles:
         prefix, character = tail.groups()
-        left, right = prefix.casefold(), head[0].casefold()
+        left, right = (part.casefold().replace("‐", "-").replace("‑", "-") for part in (prefix, head[0]))
         joined, hyphenated = left + right, f"{left}-{right}"
-        if character == "\u00ad" or (
-            hyphenated not in words and (joined in words or character == "‐")
-        ):
+        known_compound = hyphenated in words or character == "‑"
+        # A known spelling and an incomplete fragment corroborate ordinary print hyphens.
+        dictionary_join = (joined in dictionary and (left not in dictionary or right not in dictionary)
+                           and right.isalpha() and left.isalpha() and min(len(left), len(right)) >= 2)
+        if character == "\u00ad" or (not known_compound and (joined in words or dictionary_join or character == "‐")):
             last = runs[-1]
             runs[-1] = replace(last, text=last.text[:-1])
-        elif hyphenated not in words:
+        elif not known_compound:
             uncertain = True
     elif not previous.endswith("/") or not following[:1].isupper():
         runs.append(Run(" "))

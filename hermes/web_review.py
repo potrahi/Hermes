@@ -80,13 +80,16 @@ def converted_block(epub_path, block_id):
                           if node.get("id") == block_id), None)
             if block is None:
                 continue
+            preformatted = (block.get("class") == "code-block"
+                            or "monospace_content_needs_review" in block.get("data-review", "").split(","))
             if block.get("class") == "technical-review":
                 block = block.find("{*}pre")
             return {
                 "text": "".join(block.itertext()).strip("\n") if block is not None else "",
                 "has_image": f"EPUB/images/{block_id}.png" in names,
+                "preformatted": preformatted,
             }
-    return {"text": "", "has_image": False}
+    return {"text": "", "has_image": False, "preformatted": False}
 
 
 def review_items(analysis, profile, epub_path):

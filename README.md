@@ -17,7 +17,7 @@ python scripts/project.py setup
 python scripts/project.py serve
 ```
 
-Setup creates `.venv` and installs the local crop model on supported platforms (Windows x64, Linux x64 with glibc, and Apple Silicon). Downloads require internet access. Basic conversion works on Intel Macs and other platforms with Python and Poppler. Add `--skip-crop-model` to `setup` for a smaller first installation. [PaddlePaddle release files](https://pypi.org/project/paddlepaddle/3.3.0/#files)
+Setup creates `.venv` and downloads the English dictionary used to repair word breaks. It also installs the local crop model on supported platforms (Windows x64, Linux x64 with glibc, and Apple Silicon). Downloads require internet access. Basic conversion works on Intel Macs and other platforms with Python and Poppler. Add `--skip-crop-model` to `setup` for a smaller first installation. [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict) · [PaddlePaddle release files](https://pypi.org/project/paddlepaddle/3.3.0/#files)
 
 Open [Hermes](http://127.0.0.1:8765/). Keep the terminal open and press Ctrl+C there to stop the server. Hermes runs without Node.js, npm, or Calibre.
 

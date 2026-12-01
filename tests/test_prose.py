@@ -5,11 +5,49 @@ from hermes.callouts import find_callouts
 from hermes.layout import Span, profile_layout, read_spans
 from hermes.links import resolve_links
 from hermes.preview import assemble_blocks, classify_rows, follows_caption, is_running_label, render_blocks
-from hermes.prose import Line, Run, page_rows
+from hermes.passages import mark_indented_passages
+from hermes.prose import Line, Run, append_line, page_rows
 from hermes.regions import attach_captions
 
 
 class ProseRegressionTests(unittest.TestCase):
+    def test_dictionary_repairs_split_words_without_rewriting_compounds(self):
+        examples = (
+            ("practi-", "cally", set(), {"practically"}, "practically", False),
+            ("compare-and-", "set", {"compare-and-set"}, set(), "compare-and-set", False),
+            ("re-", "cover", set(), {"re", "cover", "recover"}, "re-cover", True),
+            ("real‑", "time", set(), set(), "real‑time", False),
+        )
+        for left, right, words, dictionary, expected, review in examples:
+            runs = [Run(left)]
+            self.assertEqual(append_line(runs, [Run(right)], words, dictionary), review)
+            self.assertEqual("".join(run.text for run in runs), expected)
+
+    def test_signed_quote_and_colon_introduced_inset_keep_their_structure(self):
+        layout = {"body_horizontal_bounds_pt": [70, 430]}
+        def line(left, top, value, styles=(), kind="paragraph"):
+            return Line(2, (left, top, left + 150, top + 10), top, (Run(value, styles),), kind)
+        lines = [
+            line(88, 110, "An opening quotation", ("em",), "review"),
+            line(88, 122, "across two lines.", ("em",), "review"),
+            line(102, 135, "—The author", kind="review"),
+            line(70, 160, "The author offered this example:"),
+            line(89, 175, "A separate block of prose"),
+            line(89, 187, "with a second line."),
+            line(70, 210, "Ordinary body text continues."),
+            line(70, 230, "Another example:"),
+            line(85, 245, "This is a normal first-line indent"),
+            line(70, 258, "followed by ordinary prose."),
+        ]
+        blocks = []
+        assemble_blocks(blocks, mark_indented_passages(lines, layout["body_horizontal_bounds_pt"], 11),
+                        layout, 11, set())
+        self.assertEqual([block["kind"] for block in blocks][:5],
+                         ["quotation", "quote_credit", "paragraph", "inset", "paragraph"])
+        rendered = fromstring("<main>" + render_blocks(blocks, image_sources={}) + "</main>")
+        self.assertEqual(len(rendered.findall("div")), 1)
+        self.assertEqual("".join(rendered.find("blockquote/p").itertext()),
+                         "An opening quotation across two lines.")
     def test_recurring_symbols_pair_with_a_text_lane_on_either_side(self):
         def paragraph(top, left, right, text):
             return Line(2, (left, top, right, top + 10), top, (Run(text),), "paragraph")

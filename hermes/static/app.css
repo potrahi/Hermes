@@ -122,6 +122,7 @@ progress { width: 100%; height: .7rem; accent-color: var(--accent); }
 }
 #layout-page-choice { margin-bottom: .45rem; }
 .converted-text { white-space: pre-wrap; overflow-wrap: anywhere; font: .94rem/1.5 Georgia, serif; margin: 0; }
+.converted-text.code-excerpt { white-space: pre; overflow-x: auto; font-family: monospace; }
 #review-form fieldset { margin: 0; border: 1px solid var(--rule); border-radius: .4rem; }
 .crop-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .65rem; margin-top: .6rem; }
 .crop-fields label { min-width: 0; font-size: .9rem; }

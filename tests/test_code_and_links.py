@@ -3,7 +3,7 @@ import unittest
 from hermes.layout import Span
 from hermes.links import resolve_links
 from hermes.preview import format_code_block
-from hermes.prose import Fragment, Line, Run, read_code_row
+from hermes.prose import Fragment, Line, Run, code_block_kind, read_code_row
 
 
 class CodeAndLinkTests(unittest.TestCase):
@@ -14,6 +14,7 @@ class CodeAndLinkTests(unittest.TestCase):
             Fragment(Span(text, left, 10, len(text) * 4, 8, mono), (Run(text),))
             for text, left in parts
         ]
+        row.insert(1, row[0])
         text, pitch = read_code_row(row)
         lines = [
             Line(1, (8, 0, 12, 8), 0, (Run("{"),), "code", code_pitch=4),
@@ -21,6 +22,12 @@ class CodeAndLinkTests(unittest.TestCase):
             Line(1, (8, 20, 12, 28), 20, (Run("}"),), "code", code_pitch=4),
         ]
         self.assertEqual(format_code_block(lines), "{\n  list<string> value\n}")
+
+    def test_code_and_program_output_have_distinct_structures(self):
+        self.assertEqual(code_block_kind("WHERE product_sk IN (30, 68, 69):"), "code")
+        self.assertEqual(code_block_kind("S3://example-bucket/data.json"), "code")
+        self.assertEqual(code_block_kind("482 /index.html\n 59 /favicon.ico"), "program_output")
+        self.assertEqual(code_block_kind("NAME     City\nAlbert   London"), "review")
 
     def test_links_require_matching_labels_and_footnotes_get_backlinks(self):
         blocks = [

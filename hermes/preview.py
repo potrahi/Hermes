@@ -18,10 +18,11 @@ from .inspection import inspect_document, render_pdf_page
 from .layout import CAPTION_PREFIX, normalized_heading, roman_number
 from .links import resolve_links
 from .ocr import SOURCE_IMAGE_STATES, recover_page
+from .passages import mark_indented_passages
 from .profiles import BookProfile, apply_headings, load_profile, review_report
 from .prose import (
-    CODE_CUE, LIST_MARKER, MONOSPACE, REFERENCE_MARKER, STOP, WORD, Line, Run, append_line, line_spacing,
-    normalize_prose, page_rows, read_code_row, row_runs, strip_marker,
+    LIST_MARKER, MONOSPACE, REFERENCE_MARKER, STOP, WORD, Line, Run, append_line, code_block_kind,
+    english_words, line_spacing, normalize_prose, page_rows, read_code_row, row_runs, strip_marker,
 )
 from .regions import Region, attach_captions, build_region, contains_center, read_regions
 
@@ -40,6 +41,10 @@ REFLOW_CSS = """
 .endorsement > p { margin: 0 }
 .endorsement > p + p { margin-top: .6em }
 .endorsement-credit { text-align: end; margin: .25em 0 1.5em }
+.quotation, .indented-passage { margin: .85em 0 .85em 1.35em }
+.quotation > p, .indented-passage > p { margin: 0 }
+.quote-credit { text-align: end; margin: .25em 0 1em 1.35em }
+pre.code-block { white-space: pre; overflow-x: auto; overflow-wrap: normal; font-family: monospace }
 [role="doc-footnote"] { font-size: .9em; margin: .45em 0 }
 :not([role="doc-footnote"]) + [role="doc-footnote"] {
   border-block-start: 1px solid GrayText; margin-block-start: 1.1em; padding-block-start: .45em;
@@ -78,7 +83,7 @@ def prepare_source(source, poppler_bin, region_file, profile_file):
     metadata = {**report["metadata"], **profile.metadata}
     words = set()
     for element in document.iterfind(".//text"):
-        text = normalize_prose("".join(element.itertext())).casefold().replace("‐", "-")
+        text = normalize_prose("".join(element.itertext())).casefold().replace("‐", "-").replace("‑", "-")
         words.update(WORD.findall(text))
     pages = document.findall("page")
     typical = report["layout"]["typical_body_font"]
@@ -100,6 +105,7 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
     layouts = source.report["layout"]["pages"]
     typical = source.report["layout"]["typical_body_font"]
     size = typical["size_pt"] if typical else 11
+    dictionary = english_words() if source.metadata.get("language", "en").lower().split("-")[0] == "en" else ()
     initial_headings = layouts[start - 1]["heading_candidates"]
     if section_title:
         chapter = next((entry for entry in initial_headings if entry["bookmark_title"] == section_title), None)
@@ -179,6 +185,8 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
                 lines = [replace(line, kind="index_entry",
                                  level=min(3, round((line.bbox[0] - left) / (group_size * 1.15))))
                          if line.kind in ("paragraph", "review") else line for line in lines]
+            if not reference_lane:
+                lines = mark_indented_passages(lines, layout["body_horizontal_bounds_pt"], group_size)
             groups[group] = lines
             group_sizes[group] = group_size
         if number == start and chapter is None and not section_title and len(groups) == 1:
@@ -218,14 +226,14 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
             if page_regions:
                 lines.sort(key=lambda line: line.flow_top)
             assemble_blocks(blocks, lines, layout, group_sizes.get(group, size), source.words,
-                            continue_page=not flow or bool(flow.conflicts))
+                            continue_page=not flow or bool(flow.conflicts), dictionary=dictionary)
 
     for block in blocks:
         if block["kind"] == "code":
             formatted = format_code_block(block.pop("code_lines"))
             block["runs"] = [Run(formatted)]
-            if not CODE_CUE.search(formatted):
-                block["kind"] = "review"
+            block["kind"] = code_block_kind(formatted)
+            if block["kind"] == "review":
                 block["review_flags"] = ["monospace_content_needs_review"]
 
     heading_issues = apply_headings(blocks, source.profile, start, end)
@@ -453,7 +461,7 @@ def fallback_heading(span, text, typical, size):
     )
 
 
-def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True):
+def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True, dictionary=()):
     lines = list(lines)
     spacing = line_spacing(lines, size)
     body_bounds = layout["body_horizontal_bounds_pt"]
@@ -470,8 +478,9 @@ def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True):
                   or (current["kind"] == "endorsement" and line.flow_top - previous.flow_top > size * 1.32)):
                 current["runs"].append(Run("\n"))
                 current["runs"].extend(line.runs)
-            elif append_line(current["runs"], line.runs, words):
-                current["review_flags"] = ["ambiguous_line_end_hyphen"]
+            elif append_line(current["runs"], line.runs, words, dictionary):
+                if "ambiguous_line_end_hyphen" not in current["review_flags"]:
+                    current["review_flags"].append("ambiguous_line_end_hyphen")
             add_region(current["source_regions"], line)
         else:
             left, top = line.bbox[:2]
@@ -522,6 +531,8 @@ def same_block(block, previous, line, spacing, size, body_bounds):
         return line.kind == "review" and gap <= size * 2.3
     if kind in ("endorsement", "endorsement_credit"):
         return line.kind == kind and 0 < gap <= size * 1.7
+    if kind in ("quotation", "inset"):
+        return line.kind == kind and 0 < gap <= size * 1.65
     if kind == "caption":
         left = previous.caption_body_left if previous.caption_body_left is not None else previous.bbox[0]
         if line.kind == "paragraph" and line.caption_body_left is not None and line.caption_body_left == left:
@@ -659,11 +670,15 @@ def render_blocks(blocks, *, image_sources=None, link_target=None, contents=""):
         if tag == "li" and block["marker"].isdecimal():
             attributes += f' value="{int(block["marker"])}"'
         if tag == "details":
+            css_class = ' class="code-block"' if "monospace_content_needs_review" in block["review_flags"] else ""
             if epub:
-                return f'<aside {attributes} class="technical-review"><p>Layout needs review · PDF {pages}</p><pre>{text}</pre></aside>'
-            return f"<details {attributes}><summary>Technical material · PDF {pages}</summary><pre>{text}</pre></details>"
+                return (f'<aside {attributes} class="technical-review"><p>Layout needs review · PDF {pages}</p>'
+                        f'<pre{css_class}>{text}</pre></aside>')
+            return f"<details {attributes}><summary>Technical material · PDF {pages}</summary><pre{css_class}>{text}</pre></details>"
         if block["kind"] == "code":
-            return f"<pre {attributes}><code>{text}</code></pre>"
+            return f'<pre {attributes} class="code-block"><code>{text}</code></pre>'
+        if block["kind"] == "program_output":
+            return f'<pre {attributes} class="code-block">{text}</pre>'
         if block["kind"] == "footnote":
             backlinks = " ".join(
                 f'<a role="doc-backlink" href="{escape(link_target(f"#{anchor}"), quote=True)}" aria-label="Back to reference">↩</a>'
@@ -680,6 +695,12 @@ def render_blocks(blocks, *, image_sources=None, link_target=None, contents=""):
             return f'<blockquote {attributes} class="endorsement">{paragraphs}</blockquote>'
         if block["kind"] == "endorsement_credit":
             attributes += ' class="endorsement-credit"'
+        if block["kind"] == "quotation":
+            return f'<blockquote {attributes} class="quotation"><p>{text}</p></blockquote>'
+        if block["kind"] == "inset":
+            return f'<div {attributes} class="indented-passage"><p>{text}</p></div>'
+        if block["kind"] == "quote_credit":
+            attributes += ' class="quote-credit"'
         return f"<{tag} {attributes}>{text}</{tag}>"
 
     def group(block):

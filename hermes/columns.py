@@ -1,8 +1,9 @@
+import re
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 
-from .layout import read_spans
+from .layout import normalized_heading, read_spans
 from .regions import coordinates
 
 
@@ -95,6 +96,7 @@ def detect_page_columns(pages, layouts, bookmarks, fonts, size):
     named_pages = set()
     for number, section, spans, layout, width, height in reference_sections(pages, layouts, bookmarks, fonts, size):
         named_pages.add(number)
+        layout["margin_candidates"].extend(reference_guidewords(spans, width, height, size))
         margins = {tuple(row["bbox_pt"]) for row in layout["margin_candidates"]}
         all_boxes = [tuple(span.evidence()["bbox_pt"]) for span in spans
                      if tuple(span.evidence()["bbox_pt"]) not in margins]
@@ -122,6 +124,27 @@ def detect_page_columns(pages, layouts, bookmarks, fonts, size):
         if band and len(band.gutters) == 1:
             result[number] = "body", (band,)
     return result
+
+
+def reference_guidewords(spans, width, height, size):
+    if not spans:
+        return []
+    ordered = sorted(spans, key=lambda span: span.top)
+    top = ordered[0].top
+    header = [span for span in ordered if span.top <= top + size * .35]
+    body = ordered[len(header):]
+    if not body or top > height * .1 or body[0].top - max(span.top + span.height for span in header) < size * .85:
+        return []
+    entries = {normalized_heading(re.split(r"\s*[:;,]|\s+[—–-]\s+", span.text, maxsplit=1)[0])
+               for span in body}
+    guides = []
+    for span in header:
+        label = normalized_heading(span.text)
+        if (span.font and span.font[1] <= size * 1.15 and span.width <= width * .32
+                and re.fullmatch(r"[\w]+(?:[ -][\w]+){0,4}", span.text)
+                and sum(char.isalpha() for char in label) >= 2 and label in entries):
+            guides.append({**span.evidence(), "edge": "top", "signal": "reference_guideword", "matching_pages": 1})
+    return guides
 
 
 def detect_lanes(body, boxes, width, height, size, start, *, min_rows=3, shared_height=None):

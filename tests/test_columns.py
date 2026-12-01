@@ -2,13 +2,23 @@ import unittest
 from pathlib import Path
 from xml.etree.ElementTree import fromstring
 
-from hermes.columns import ColumnFlow, detect_lanes, load_columns
+from hermes.columns import ColumnFlow, detect_lanes, load_columns, reference_guidewords
+from hermes.layout import Span
 from hermes.preview import PreviewSource, reconstruct_preview
 from hermes.profiles import BookProfile
 
 
 class ColumnTests(unittest.TestCase):
     rule = {"page": 1, "band_pt": [50, 200], "gutter_pt": [140, 160]}
+
+    def test_reference_guideword_requires_a_separate_header_and_a_matching_entry(self):
+        header = Span("Transaction", 72, 30, 45, 10, ("Serif", 9))
+        entry = Span("Transaction: a unit of work", 72, 77, 134, 10, ("Serif", 10))
+        self.assertEqual([item["text"] for item in reference_guidewords([entry, header], 500, 660, 11)],
+                         ["Transaction"])
+        index_term = Span("transaction", 72, 53, 45, 10, ("Serif", 9))
+        subentry = Span("definition, 123", 84, 64, 56, 10, ("Serif", 9))
+        self.assertEqual(reference_guidewords([index_term, subentry], 500, 660, 11), [])
 
     def reconstruct(self, rule):
         report = {

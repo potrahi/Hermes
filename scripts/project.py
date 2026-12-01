@@ -29,6 +29,12 @@ MODEL_HASHES = {
     "inference.pdiparams": "491c3382d84ca04d2033afbee0c105942ed82fea392bb4a19170646adebe088a",
     "inference.yml": "6f690098c438214c67822239a568f0bc2bbe97a8f02fba93e492d4f2c47523c3",
 }
+DICTIONARY = ROOT / "models" / "cmudict"
+DICTIONARY_REVISION = "74790861f652b15e4ac49015a90074ad62a27690"
+DICTIONARY_HASHES = {
+    "cmudict.dict": "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22",
+    "LICENSE": "bd4ce8e44170a5f9f481310ca85c51de3c4f851a65e679b40e603b143bd3542a",
+}
 
 
 def sha256(path):
@@ -83,18 +89,21 @@ def install_crop_model():
          "-r", str(ROOT / "requirements-crop.txt")],
         cwd=ROOT, check=True,
     )
-    MODEL.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=MODEL.parent) as folder:
+    install_files(MODEL, f"https://huggingface.co/PaddlePaddle/PP-DocLayout-S/resolve/{MODEL_REVISION}", MODEL_HASHES)
+
+
+def install_files(directory, url, hashes):
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=directory.parent) as folder:
         staging = Path(folder)
-        for name, expected in MODEL_HASHES.items():
-            target = MODEL / name
+        for name, expected in hashes.items():
+            target = directory / name
             if target.is_file() and sha256(target) == expected:
                 continue
-            download(f"https://huggingface.co/PaddlePaddle/PP-DocLayout-S/resolve/{MODEL_REVISION}/{name}",
-                     staging / name, expected)
-        MODEL.mkdir(exist_ok=True)
+            download(f"{url}/{name}", staging / name, expected)
+        directory.mkdir(exist_ok=True)
         for draft in staging.iterdir():
-            draft.replace(MODEL / draft.name)
+            draft.replace(directory / draft.name)
 
 
 def crop_supported(python_info):
@@ -109,6 +118,8 @@ def crop_supported(python_info):
 def setup(skip_crop_model, *, model_only=False):
     if not model_only:
         ensure_poppler()
+        install_files(DICTIONARY, f"https://raw.githubusercontent.com/cmusphinx/cmudict/{DICTIONARY_REVISION}",
+                      DICTIONARY_HASHES)
     if not PYTHON.is_file():
         venv.EnvBuilder().create(ENVIRONMENT)
     if not skip_crop_model:

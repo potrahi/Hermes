@@ -62,13 +62,15 @@ async function showLayoutItem() {
   byId("layout-page-choice").hidden = item.source_regions.length < 2;
   showLayoutPage();
   try {
-    const { text, has_image: hasImage } = await request(`${layoutEndpoint()}/layout/${item.block_id}`);
+    const { text, has_image: hasImage, preformatted } = await request(`${layoutEndpoint()}/layout/${item.block_id}`);
     if (current !== layoutRequest) return;
     const image = byId("layout-rendered");
     image.hidden = !hasImage;
     if (hasImage) image.src = `${layoutEndpoint()}/crop/${item.block_id}`;
     else image.removeAttribute("src");
-    byId("layout-text").textContent = text || (hasImage ? "" : "No EPUB excerpt was found for this block.");
+    const excerpt = byId("layout-text");
+    excerpt.classList.toggle("code-excerpt", Boolean(preformatted));
+    excerpt.textContent = text || (hasImage ? "" : "No EPUB excerpt was found for this block.");
     byId("layout-comparison").hidden = false;
     layoutExcerptReady = true;
     layoutAccept.disabled = layoutSaving;
