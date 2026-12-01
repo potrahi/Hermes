@@ -4,7 +4,7 @@ import argparse
 import io
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
@@ -44,10 +44,33 @@ def prose(pdf, title, lines, *, bookmark=None, left=48, top=480):
 
 
 def artwork(pdf):
-    pdf.setFillColorRGB(.18, .42, .65)
-    pdf.rect(40, 70, 352, 260, fill=1, stroke=0)
-    pdf.setFillColorRGB(.98, .83, .4)
-    pdf.circle(216, 200, 86, fill=1, stroke=0)
+    with Image.new("RGB", (352, 260), (46, 107, 166)) as illustration:
+        ImageDraw.Draw(illustration).ellipse((90, 44, 262, 216), fill=(250, 212, 102))
+        pdf.drawImage(ImageReader(illustration), 40, 70, 352, 260)
+
+
+def column_book(output):
+    pdf = canvas.Canvas(str(output / "columns.pdf"), pagesize=PAGE_SIZE, invariant=True)
+    pdf.setTitle("Notes from the Harbor")
+    prose(pdf, "Notes from the Harbor", ("An account of two walks around the bay.",))
+    pdf.showPage()
+    prose(pdf, "Chapter 1", FIRST, bookmark="first")
+    pdf.showPage()
+    pdf.bookmarkPage("second")
+    pdf.addOutlineEntry("Chapter 2", "second")
+    pdf.setFont("Times-Bold", 18)
+    pdf.drawString(40, 500, "Chapter 2")
+    pdf.setFont("Times-Roman", 11)
+    pdf.drawString(40, 472, "The journal describes a morning on the west shore and an evening on the east.")
+    for left, side in ((40, "West"), (232, "East")):
+        text = pdf.beginText(left, 443)
+        text.setFont("Times-Roman", 11)
+        text.setLeading(18)
+        for index in range(1, 21):
+            text.textLine(f"{side} shore observation {index:02d}.")
+        pdf.drawText(text)
+    pdf.showPage()
+    pdf.save()
 
 
 def raster(pdf, data, rotation=0):
@@ -62,6 +85,7 @@ def raster(pdf, data, rotation=0):
 
 def generate(output):
     output.mkdir(parents=True, exist_ok=True)
+    column_book(output)
     native = output / "native.pdf"
     pdf = canvas.Canvas(str(native), pagesize=PAGE_SIZE, invariant=True)
     pdf.setTitle("The Blue Cup")

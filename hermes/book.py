@@ -8,6 +8,7 @@ from .contents import printed_contents
 from .equations import equation_report
 from .figure_discovery import area
 from .inspection import is_blank_page, render_pdf_page
+from .layout import read_spans
 from .links import resolve_links
 from .ocr import SOURCE_IMAGE_STATES, recover_page
 from .preview import prepare_source, reconstruct_preview
@@ -163,6 +164,16 @@ def artwork_is_placed(box, regions):
                >= area(box) * .90 for x1, y1, x2, y2 in regions)
 
 
+def starts_with_prose(prepared):
+    typical = prepared.report["layout"].get("typical_body_font")
+    if typical is None:
+        return False
+    size = typical["size_pt"]
+    lines = [span for span in read_spans(prepared.pages[0], prepared.fonts)
+             if span.font and abs(span.font[1] - size) <= 1.0 and len(span.text.split()) >= 5]
+    return len({round(span.top, 1) for span in lines}) >= 3 and sum(len(span.text) for span in lines) >= 100
+
+
 def insert_page_markers(blocks, section, inventory):
     def marker(number):
         block = {"kind": "pagebreak", "id": page_anchor(number), "source_regions": [{"page": number}]}
@@ -191,11 +202,11 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
         progress = lambda stage, percent: None
     progress("Analyzing PDF", 5)
     prepared = prepare_source(source, poppler_bin, region_file, profile_file, ocr=ocr)
-    if crop_detector is not None:
-        add_automatic_crops(prepared, crop_detector, progress)
+    add_automatic_crops(prepared, crop_detector, progress)
     report = prepared.report
     total = report["page_count"]
-    include_first_page = any(region.kind == "equation" for region in prepared.regions.get(1, ()))
+    include_first_page = (starts_with_prose(prepared)
+                          or any(region.kind == "equation" for region in prepared.regions.get(1, ())))
     selected_ocr = prepared.profile.ocr or prepared.automatic_ocr
     if selected_ocr and 1 in selected_ocr.pages:
         include_first_page |= 1 in report["pages_without_text"] and 1 not in prepared.regions

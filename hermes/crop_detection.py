@@ -707,7 +707,7 @@ def caption_description(label, caption):
     return (content or fallback)[:1000]
 
 
-def unlabelled_crops(prepared, page, candidates, caption_boxes, spans, bands):
+def unlabelled_crops(prepared, page, candidates, caption_boxes, spans, bands, *, geometry_only=False):
     regions = prepared.regions.get(page, [])
     used_labels = {region.caption for region in regions}
     results = []
@@ -715,7 +715,10 @@ def unlabelled_crops(prepared, page, candidates, caption_boxes, spans, bands):
         box = candidate["bbox_pt"]
         sources = set(candidate["sources"])
         label = f"Illustration without a caption ({index})"
-        if ("pdf_image" not in sources or not sources.intersection({"pdf_drawing", "layout_model"})
+        page_geometry = prepared.report["pages"][page - 1] if geometry_only else None
+        substantial_image = (page_geometry is not None
+                             and area(box) >= page_geometry["width_pt"] * page_geometry["height_pt"] * .10)
+        if ("pdf_image" not in sources or not (substantial_image or sources.intersection({"pdf_drawing", "layout_model"}))
                 or label in used_labels
                 or any(caption_distance(box, other) <= 75 for other in caption_boxes)
                 or any(intersects(box, region.box) for region in regions)
@@ -835,6 +838,8 @@ def add_automatic_crops(prepared, detector, progress):
             icons_by_page=icons_by_page,
         )
     except (ImportError, OSError, ValueError, RuntimeError) as failure:
+        if detector is None:
+            return
         native = {}
         native_errors = [{"message": str(failure)[:1000]}]
         LOGGER.warning("Figure discovery is using visual evidence only: %s", failure)
@@ -867,6 +872,8 @@ def add_automatic_crops(prepared, detector, progress):
         table_labels = [(label, entry) for label, entry in printed_tables if normalized_heading(label) not in saved]
         geometry = report["pages"][number - 1]
         images, drawings, raster_page, paths = native.get(number, ([], [], False, ()))
+        if detector is None and (raster_page or not geometry["text_span_count"]):
+            continue
         signals = []
         if captions:
             signals.append("figure_caption")
@@ -896,7 +903,7 @@ def add_automatic_crops(prepared, detector, progress):
         page = layout["page"]
         progress(f"Finding artwork and tables ({index}/{len(targets)})", 8 + index * 6 // len(targets))
         detections = []
-        if error is None:
+        if error is None and detector is not None:
             try:
                 detections = detector.detect(prepared.source, page, geometry, prepared.poppler_bin)
                 model_pages += 1
@@ -967,7 +974,7 @@ def add_automatic_crops(prepared, detector, progress):
             else:
                 apply_crop(prepared, result)
             outcomes.append(result)
-        if error is None:
+        if error is None and detector is not None:
             context = captions, geometry, caption_boxes, bands, spans, prose, images
             body_font = report["layout"].get("typical_body_font")
             full_prose = protected_prose(text, body_font, minimum_length=0)
@@ -1016,9 +1023,10 @@ def add_automatic_crops(prepared, detector, progress):
         if "scan_or_graphic_page" not in signals:
             margins = {tuple(entry["bbox_pt"]) for entry in layout.get("margin_candidates", [])}
             body = [box for box in spans if tuple(box) not in margins]
-            outcomes.extend(unlabelled_crops(prepared, page, page_candidates, caption_boxes, body, bands))
+            outcomes.extend(unlabelled_crops(prepared, page, page_candidates, caption_boxes, body, bands,
+                                             geometry_only=detector is None))
     report["automatic_crops"] = {
-        "model": MODEL_NAME, "items": outcomes, "target_pages": len(targets),
+        "model": MODEL_NAME if detector is not None else "pdf_geometry", "items": outcomes, "target_pages": len(targets),
         "discovery": {
             "pages_examined": len(layouts), "model_pages": model_pages, "pages": discovered,
         },

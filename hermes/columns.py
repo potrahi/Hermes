@@ -119,10 +119,15 @@ def detect_page_columns(pages, layouts, bookmarks, fonts, size):
                 and span.font and abs(span.font[1] - size) <= .5]
         if len(body) < 32:
             continue
-        band = detect_lanes(body, [box for _, box in content], width, height, size, 0,
-                            min_rows=16, shared_height=height * .48)
-        if band and len(band.gutters) == 1:
-            result[number] = "body", (band,)
+        boxes = [box for _, box in content]
+        after_intro = max((box[3] for box in body if box[1] < height * .32 and box[0] < width * .35
+                           and box[2] > width * .65), default=0)
+        for start in dict.fromkeys((0, after_intro)):
+            band = detect_lanes(body, boxes, width, height, size, start, min_rows=16,
+                                shared_height=height * (.38 if start else .48))
+            if band and len(band.gutters) == 1:
+                result[number] = "body", (band,)
+                break
     return result
 
 
