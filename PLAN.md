@@ -1,6 +1,6 @@
 # Hermes project roadmap
 
-Hermes will turn technical PDFs into reflowable EPUB 3.3 books for Apple Books. Use the two local books as benchmarks. Keep the engine, documentation, and interface in English. Verify each small step and record it in a Git commit before starting the next one.
+Hermes converts PDF books into reflowable EPUB 3.3 for Apple Books. The target includes ordinary prose, technical books, scans, and books with mixed page layouts. Keep the engine, documentation, and interface in English. Verify each small step and record it in a Git commit before starting the next one.
 
 | Status | Step | Deliverable | Acceptance |
 | --- | --- | --- | --- |
@@ -22,16 +22,49 @@ Hermes will turn technical PDFs into reflowable EPUB 3.3 books for Apple Books. 
 | Done | 13a.1. Detect multicolumn indexes and glossaries | Automatic column order and indented index entries with profile overrides | Verified 82 multicolumn pages across all four books, including a three-column index and a full-width glossary introduction. |
 | Done | 13b. Recover text from scanned pages | Fingerprinted page selection, local Tesseract OCR, confidence data, and original-page fallback | Verified a scan-only PDF and a mixed PDF with real OCR. The browser conversion applied the profile and served the review report. Native text, unreadable scans, and scans with a missing language model were preserved. |
 | Done | 13c. Preserve equations for review | Profile-defined display equations, PNG crops with descriptions, optional Presentation MathML, and browser crop revision | Compared grouping, indices, captions, and nearby prose with a source PDF. EPUBCheck passed full, sample, and first-page exports. A browser API revision preserved the MathML and refreshed the fallback image. |
-| Next | 14. Verify the complete reading experience in Apple Books | Device checks for full-book navigation, text resizing, code copy, tables, source pages, and equations | Open representative EPUBs on an iPhone, record the results, and fix any rendering or navigation issues. |
+| Device check pending | 14. Verify the complete reading experience in Apple Books | Device checks for full-book navigation, text resizing, code copy, tables, image-only pages, and equations | Open representative EPUBs on an iPhone, record the results, and fix any rendering or navigation issues. |
 | Done | 15. Pilot automatic illustration crops | Local PP-DocLayout-S, on-demand suggestions, and automatic figure crops for unambiguous caption matches | Compared 16 figures across the four local books. Verified a PDF upload, automatic crops, an on-demand suggestion, and a revision through the browser API. The downloaded sample passed EPUBCheck. |
 | Automated checks done | 15a–15g. Automate the complete illustration crop workflow | Find, crop, validate, and insert illustrations from a single PDF upload | All 24 reference figures pass. Every detected figure caption in the complete Inmon and Toolkit exports has an attached crop. Apple Books spot checks remain open. |
-| Planned | 16. Complete the PDF-to-EPUB workflow | Automatic page classification, OCR selection, and layout recovery, with the source preserved when a decision is uncertain | Convert representative PDFs without profiles and compare reading order, figures, formulas, and tables with reviewed reference pages. |
+| Next | 16. Convert scanned and mixed PDFs automatically | Page classification, local OCR and language selection, layout recovery, and page image fallback | Convert scan-only and mixed PDFs from the browser without a book-specific profile. Check text coverage, order, and fallback pages. |
+| Planned | 17. Broaden book coverage | Benchmarks and fixes for prose, illustrated books, and multicolumn layouts | Verify representative books against reference pages and rerun the technical-book checks. |
+| Planned | 18. Run conversions concurrently | A configurable number of local workers behind the existing browser queue | Compare one and two workers, verify independent jobs, and record time and resource use. |
+| Planned | 19. Package Hermes for Docker and Raspberry Pi | Dockerfile, Compose configuration, persistent data, and a tested Linux ARM64 path | Build for AMD64 and ARM64, test persistence and access, and run representative conversions on a physical Raspberry Pi. |
+
+## Next implementation steps
+
+### 16. Automatic OCR
+
+1. **Build a reference set.** Use public-domain extracts or generated fixtures with known text. Include a born-digital book, a fully rasterized book, and a mixed PDF with a scan, a blank page, and a full-page illustration. Include a rotated scan and a page with an unreliable text layer to test boundary cases. Record expected text, page order, and pages that should stay as images.
+2. **Classify pages and choose OCR automatically.** Keep usable native text. Run local Tesseract on likely scanned text pages and use confidence and coverage to decide whether to accept the result. Preserve blank pages and artwork according to their normal page roles. Keep existing profile overrides and support automatic OCR with an explicit language choice. Add handling for unreliable existing text layers only after tests show when OCR improves the result.
+3. **Expose OCR in the browser and CLI.** Share the same defaults and fallback behavior. Show engine and language availability, progress, and a clear message when recognition cannot run. Put uncertain pages in layout review and summarize OCR outcomes by page. Keep readable page images when recognition fails. Document installation and language packs for Windows, macOS, and Linux.
+4. **Verify reading quality.** Compare extracted text against the references and record character error rate and missed, duplicated, or reordered passages. Check that artwork does not become stray body text. Run EPUBCheck and check search, text resizing, and page-image fallback in Apple Books.
+
+### 17. General book support
+
+1. **Add quality benchmarks.** Include a one-column novel, illustrated nonfiction, and a book with mixed-width or multicolumn pages. Include prose and OCR samples in a second language. Keep untouched pages for checks after tuning and continue running the existing technical benchmarks.
+2. **Fix by layout pattern.** Verify chapters, dialogue, scene breaks, italics, and footnotes first. Then cover changes in column count, captions, and illustration placement. Use standard EPUB markup, keep difficult artwork readable, and expose genuinely ambiguous layouts in review. Keep language-specific word repair tied to the book's language.
+3. **Check complete books.** Measure text coverage and reading order, compare navigation and representative illustrations with the PDF, and run EPUBCheck. Record Apple Books results and remaining limits for each layout family.
+
+### 18. Parallel conversions
+
+1. **Measure the existing queue.** Time a batch with a text PDF, a scanned book, and a technical book with the crop model. Record total batch time, individual job duration, peak memory, and CPU use.
+2. **Add bounded workers.** Reuse the current queue and per-attempt worker processes. Default to one worker, allow two for testing, and keep progress, logs, artifacts, and retries independent. Check concurrent revisions of the same PDF, shared profile updates, and source-file retention. Handle shutdown and restart without losing completed jobs.
+3. **Compare one and two workers.** Verify that a third job waits, a failure leaves other jobs running, and both EPUBs remain downloadable. Use batch timing and peak memory to document when a second worker helps and choose a worker count for each deployment.
+
+### 19. Docker and Raspberry Pi
+
+1. **Package the core service.** Target `linux/amd64` and `linux/arm64` on 64-bit Raspberry Pi OS. Add a `Dockerfile`, `.dockerignore`, and single-service `compose.yaml` for `docker compose up --build -d`. Use a Python base with Poppler, Tesseract, and selected language data. Run as a non-root user and keep uploaded PDFs, conversion artifacts, logs, and book profiles in persistent storage outside the image. Keep the native Python launch path available. [Docker on Raspberry Pi OS](https://docs.docker.com/engine/install/raspberry-pi-os/) · [Docker multi-platform builds](https://docs.docker.com/build/building/multi-platform/)
+2. **Define browser access.** Make the container listen on its internal interface and publish the host port on loopback by default. Keep host and origin validation configurable for the intended address. Start with one Hermes service and no Nginx. Document SSH port forwarding for access from another computer. Treat direct LAN access as an explicit deployment mode with access controls for uploads, downloads, and deletion. [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
+3. **Verify the optional crop model separately.** Test the pinned PP-DocLayout-S runtime on the target ARM64 hardware. Ship the core conversion and OCR path independently of that result. Check that the browser reports model availability and that manual crops remain usable. [Pinned PaddlePaddle release files](https://pypi.org/project/paddlepaddle/3.3.0/#files)
+4. **Test and document the physical Pi deployment.** Record the Pi model, RAM, OS version, and storage. Confirm upload, conversion, download, restart, and volume backup and restore. Measure duration, peak memory, and disk usage for a prose PDF, a scan, and an illustrated book. Start with one worker and increase the limit only if the measurements support it. Document setup, startup, logs, and updates in the README after these checks.
 
 ## Windows restart checkpoint
 
-The Windows CLI and browser server can use the project-local Poppler binaries under `tools/poppler/Library/bin`. A conversion with the above-caption control PDF and the 24-figure reference run passed with portable Poppler. The next device check is step 14. Step 16 remains the broader workflow milestone.
+The Windows CLI and browser server can use the project-local Poppler binaries under `tools/poppler/Library/bin`. A conversion with the above-caption control PDF and the 24-figure reference run passed with portable Poppler. Step 14 tracks the remaining physical-device checks. Step 16 is the next implementation milestone.
 
 ## Illustration crop plan
+
+The results below describe historical exports. Current EPUBs omit links to original PDF pages. Source previews for unresolved items are available in browser review.
 
 The user supplies a PDF and receives one EPUB containing its photos, diagrams, and charts at the right points in the text. Hermes handles page selection, bounds, captions, checks, and packaging locally. Routine conversion requires zero clicks in the crop editor. The editor remains available for optional corrections.
 
@@ -54,9 +87,9 @@ The user supplies a PDF and receives one EPUB containing its photos, diagrams, a
 7. **Search from the caption for PDF objects (done).** Search above the caption within its column and stop at surrounding prose or another caption. Group nearby graphical objects and recover distinctly typeset figures when there are no usable drawing groups. The complete Inmon export rose to 226 of 230 identified captions and Toolkit rose to 184 of 203.
 8. **Verify the remaining weak matches against rendered artwork (done).** Measure visible ink above the caption and compare it with a model match or a block of distinctly typeset text. Exclude body lines, including short paragraph endings, and check neighboring captions and crops. The full exports recovered all 230 detected captions in Inmon and all 203 in Toolkit. A test upload applied the recovery automatically. Original-page access remains available for uncertain figures in other PDFs.
 
-Use development pages to tune each change and compare correct crops, extra crops, prose overlap, and source-page access. Add fresh untouched pages before tuning on a failure from the original holdout. Keep the link to the original PDF page whenever a crop is still uncertain.
+Use development pages to tune each change and compare correct crops, extra crops, prose overlap, and source previews in browser review. Add fresh untouched pages before tuning on a failure from the original holdout.
 
-The milestone is complete when every expected reference illustration appears as a correctly placed crop in the agreed test set, no extra crops or critical clipping are found, and the upload produces the final EPUB without manual steps. Track original-page fallbacks separately for PDFs beyond the test set.
+The milestone is complete when every expected reference illustration appears as a correctly placed crop in the agreed test set, no extra crops or critical clipping are found, and the upload produces the final EPUB without manual steps. Track unresolved crops separately for PDFs beyond the test set.
 
 ## Benchmark pages
 
