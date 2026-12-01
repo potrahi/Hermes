@@ -11,6 +11,43 @@ from hermes.regions import attach_captions
 
 
 class ProseRegressionTests(unittest.TestCase):
+    def test_inset_numbered_list_reflows_inside_the_passage(self):
+        layout = {"body_horizontal_bounds_pt": [70, 430]}
+        def line(left, top, value, kind="paragraph", marker=None):
+            return Line(2, (left, top, left + 150, top + 10), top, (Run(value),), kind,
+                        marker=marker, font=("Serif", 9))
+        lines = [
+            line(70, 80, "Read this as follows:"),
+            line(88, 98, "Both conditions must hold:"),
+            line(96, 116, "First condition", "list_item", "1"),
+            line(108, 128, "continues here."),
+            line(96, 145, "Second condition.", "list_item", "2"),
+            line(88, 166, "Return the result."),
+            line(70, 182, "Body resumes."),
+        ]
+        blocks = []
+        assemble_blocks(blocks, mark_indented_passages(lines, layout["body_horizontal_bounds_pt"], 11),
+                        layout, 11, set())
+        root = fromstring("<main>" + render_blocks(blocks) + "</main>")
+        inset = root.find("./div[@class='indented-passage']")
+        self.assertEqual([item.text for item in inset.findall("./ol/li")],
+                         ["First condition continues here.", "Second condition."])
+        self.assertEqual(inset.findall("p")[-1].text, "Return the result.")
+        self.assertEqual(root.findall("p")[-1].text, "Body resumes.")
+
+    def test_mixed_monospace_and_prose_keep_inline_code(self):
+        page = fromstring("""<page number="2" width="500" height="660">
+          <text left="70" top="175" width="100" height="11" font="1">clock_gettime()</text>
+          <text left="170" top="175" width="3" height="11" font="0">.</text>
+        </page>""")
+        layout = {"heading_candidates": [], "caption_candidates": [], "margin_candidates": [],
+                  "body_horizontal_bounds_pt": [70, 430]}
+        rows = page_rows(page, {"0": ("Serif", 11), "1": ("Mono", 10)}, layout, 11)[(0, 0)]
+        [line] = list(classify_rows(rows, 2, 660, layout, None, 11, 0, None))
+        self.assertEqual(line.kind, "paragraph")
+        self.assertEqual(line.runs[0].styles, ("code",))
+        self.assertEqual(line.text, "clock_gettime().")
+
     def test_dictionary_repairs_split_words_without_rewriting_compounds(self):
         examples = (
             ("practi-", "cally", set(), {"practically"}, "practically", False),

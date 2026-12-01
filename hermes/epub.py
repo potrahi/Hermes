@@ -33,7 +33,6 @@ th, td { border: 1px solid currentColor; padding: .3em .5em; text-align: left; v
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85em }
 .technical-review { border-inline-start: 2px solid GrayText; padding-inline-start: .65em; margin: 1em 0 }
 .technical-review > p { font-size: .85em; margin-bottom: .3em }
-.source-page { font-size: .85em }
 .book-contents ol { list-style: none; padding-inline-start: 1em }
 .book-contents li { margin: .45em 0 }
 """ + REFLOW_CSS
@@ -140,7 +139,7 @@ def ordered_list(items):
     return "<ol>" + "".join(links) + "</ol>"
 
 
-def render_package(title, language, identifier, metadata, chapters, image_paths, *, cover=None, supplements=(), mathml=()):
+def render_package(title, language, identifier, metadata, chapters, image_paths, *, cover=None, mathml=()):
     package = ET.Element("package", {
         "xmlns": "http://www.idpf.org/2007/opf", "version": "3.0", "unique-identifier": "publication-id",
     })
@@ -166,16 +165,13 @@ def render_package(title, language, identifier, metadata, chapters, image_paths,
             item["properties"] = "cover-image"
         ET.SubElement(manifest, "item", item)
     spine = ET.SubElement(package, "spine")
-    for path in [*chapters, *supplements]:
+    for path in chapters:
         item_id = Path(path).stem
         item = {"id": item_id, "href": path, "media-type": "application/xhtml+xml"}
         if path in mathml:
             item["properties"] = "mathml"
         ET.SubElement(manifest, "item", item)
-        itemref = {"idref": item_id}
-        if path in supplements:
-            itemref["linear"] = "no"
-        ET.SubElement(spine, "itemref", itemref)
+        ET.SubElement(spine, "itemref", {"idref": item_id})
     return ET.tostring(package, encoding="utf-8", xml_declaration=True)
 
 
@@ -228,13 +224,9 @@ def write_book_epub(book, destination):
         for path, section in sections if not contents_title(section["title"])
         and section["title"].casefold() not in ("front matter", "copyright", "title page")
     ]
-    printed_pages = [number for number, entry in book["inventory"].items()
-                     if entry.get("fallback_reason") == "printed_contents"]
-    original = (f'<p class="source-page"><a href="source-{printed_pages[0]:04}.xhtml">Original PDF contents</a></p>'
-                if printed_pages else "")
     in_book_contents = (
         '<nav class="book-contents" id="book-contents" epub:type="toc"><h1>Contents</h1>'
-        + ordered_list(nested_entries(chapter_entries)) + original + "</nav>"
+        + ordered_list(nested_entries(chapter_entries)) + "</nav>"
     )
     mathml = set()
     for path, section in sections:
@@ -258,32 +250,19 @@ def write_book_epub(book, destination):
         )
         resources[path] = xhtml_document(section["title"], language, f"<main>\n{body}\n</main>")
 
-    supplements = []
     page_list = []
-    for number, page in book["inventory"].items():
+    for number in book["inventory"]:
         anchor = f"pdf-page-{number}"
         location = f"{anchors[anchor]}#{anchor}"
         page_list.append((str(number), location, []))
-        if page["status"] == "reflowed_with_source_image":
-            path = f"source-{number:04}.xhtml"
-            label = f"Original PDF page {number}"
-            supplements.append(path)
-            next_contents = ""
-            if number in printed_pages and number + 1 in printed_pages:
-                next_contents = f'<p><a href="source-{number + 1:04}.xhtml">Next original contents page</a></p>'
-            resources[path] = xhtml_document(
-                label, language, f'<main><h1>{label}</h1><figure><img src="images/source-{number:04}.png"'
-                f' alt="{label}" /></figure>{next_contents}<p><a href="{location}">Return to the book</a></p></main>',
-            )
-
     contents = f'<nav epub:type="toc" id="toc"><h1>Contents</h1>{ordered_list(nested_entries(toc))}</nav>'
-    source_pages = f'<nav epub:type="page-list" hidden="hidden"><h2>Source PDF pages</h2>{ordered_list(page_list)}</nav>'
+    source_pages = f'<nav epub:type="page-list" hidden="hidden"><h2>Pages</h2>{ordered_list(page_list)}</nav>'
     resources["nav.xhtml"] = xhtml_document("Contents", language, contents + source_pages)
     resources.update(images)
     identifier = epub_identifier(book["source"]["sha256"], "complete")
     chapter_paths = ["cover.xhtml", *(path for path, _ in sections)]
     package = render_package(
         title, language, identifier, book["metadata"], chapter_paths, list(images),
-        cover=cover, supplements=supplements, mathml=mathml,
+        cover=cover, mathml=mathml,
     )
     write_archive(destination, package, resources)

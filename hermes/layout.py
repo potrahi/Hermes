@@ -6,7 +6,7 @@ from statistics import median
 
 
 CHAPTER_PREFIX = re.compile(r"^(?:chapter\s+\d+\b|\d+(?=\s+[^\W\d_]))\s*[.:-]?\s*", re.I)
-CAPTION_PREFIX = re.compile(r"^(figure|table|example)\s+((?:\d+|[ivxlcdm]+|[a-z])[.\-–]\d+)(?:\s*[.:]|$)", re.I)
+CAPTION_PREFIX = re.compile(r"^(figure|fig\.?|table|example)\s+((?:\d+|[ivxlcdm]+|[a-z])[.\-–]\d+)(?:\s*[.:]|(?=\s)|$)", re.I)
 PDF_DESTINATION = re.compile(r"(?:[^/\\:?#]+\.html)?#([1-9]\d*)", re.I)
 PAGE_NUMBER = re.compile(r"^(\d+)(?:\s*\|.*)?$|\|\s*(\d+)$")
 ROMAN_NUMBER = re.compile(r"M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
@@ -76,6 +76,9 @@ def edge_signature(span, page, width, height):
     side = "left" if (span.left + span.width / 2) < width / 2 else "right"
     match = PAGE_NUMBER.search(span.text)
     if match:
+        # Footnote numbers can advance with page numbers inside the lower text area.
+        if edge == "bottom" and position < .91:
+            return None
         printed_page = int(match[1] or match[2])
         signal = "page_number_sequence", printed_page - page
     elif (printed_page := roman_number(span.text)) is not None:
@@ -89,6 +92,11 @@ def edge_signature(span, page, width, height):
 
 def normalized_heading(text):
     return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold()))
+
+
+def caption_key(text):
+    label = normalized_heading(text)
+    return "figure " + label[4:] if label.startswith("fig ") else label
 
 
 def heading_evidence(body, bookmarks, body_size):
@@ -231,10 +239,11 @@ def profile_layout(document, fonts, bookmarks):
         for span in body:
             match = CAPTION_PREFIX.match(span.text)
             if match:
+                kind = "figure" if match[1].lower().startswith("fig") else match[1].lower()
                 entry = {
-                    **span.evidence(), "type": match[1].lower(), "label": match[2],
+                    **span.evidence(), "type": kind, "label": match[2],
                     "possible_inline_reference": span.font == typical_font or (
-                        match[1].lower() == "figure" and span.linked_page not in (None, number)
+                        kind == "figure" and span.linked_page not in (None, number)
                     ),
                 }
                 if match.end() == len(span.text) and span.font:

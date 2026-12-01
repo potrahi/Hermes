@@ -62,6 +62,7 @@ class Line:
     caption_body_left: float | None = None
     figure_label_left: float | None = None
     callout: str | None = None
+    inset_group: str | None = None
 
     @property
     def text(self):
@@ -314,6 +315,10 @@ def word_break(previous, following, tail, head, words, dictionary, neighbors):
 def append_line(runs, next_runs, words, dictionary=(), neighbors=()):
     previous = "".join(run.text for run in runs)
     following = "".join(run.text for run in next_runs)
+    if (runs and next_runs and "code" in runs[-1].styles and "code" in next_runs[0].styles
+            and previous.endswith(("-", "/", "_")) and following[:1].isalnum()):
+        runs.extend(next_runs)
+        return False
     tail = LINE_END_WORD.search(previous)
     head = WORD.match(following)
     uncertain = False

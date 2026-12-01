@@ -3,7 +3,7 @@ from collections import defaultdict
 from dataclasses import replace
 from urllib.parse import urlsplit
 
-from .layout import PDF_DESTINATION, normalized_heading
+from .layout import PDF_DESTINATION, caption_key, normalized_heading
 
 
 CHAPTER_LABEL = re.compile(r"^(?:chapter )?(\d+)(?=\s|$)")
@@ -23,7 +23,7 @@ def block_link_labels(block):
             labels.update((f"chapter {number[1]}", label[number.end():].strip()))
         return labels
     if block["kind"] == "caption":
-        return {" ".join(normalized_heading(text).split()[:3])}
+        return {" ".join(caption_key(text).split()[:3])}
     if block["kind"] == "reference":
         return {normalized_heading(text.split("]", 1)[0])}
     return set()
@@ -34,7 +34,7 @@ def link_label(text):
     quoted = re.match(r"^[“\"](.+?)[”\"](?:\s+on (?:PDF )?page \d+)?$", text, re.I)
     if quoted:
         text = quoted[1]
-    return normalized_heading(text)
+    return caption_key(text)
 
 
 def external_destination(value):

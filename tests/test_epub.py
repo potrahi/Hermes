@@ -12,7 +12,7 @@ from hermes.prose import Run
 
 
 class EpubTests(unittest.TestCase):
-    def test_original_links_are_reserved_for_unresolved_page_content(self):
+    def test_unresolved_page_content_is_reported_without_original_links(self):
         report = {"pages_without_text": [], "layout": {"pages": [
             {"page": 2, "flags": ["body_geometry_shift"]},
             {"page": 5, "flags": ["body_geometry_shift"]},
@@ -34,11 +34,11 @@ class EpubTests(unittest.TestCase):
         inventory = page_inventory(SimpleNamespace(report=report), blocks, sections)
         markers = [block for block in insert_page_markers(blocks, sections[0], inventory) if block["kind"] == "pagebreak"]
         self.assertEqual([marker.get("original") for marker in markers],
-                         [None, "source-0003.xhtml", "source-0004.xhtml", None])
+                         [None] * 4)
         self.assertEqual(inventory[3]["fallback_reason"], "unmatched_illustration")
         self.assertEqual(inventory[4]["fallback_reason"], "figure_crop_needs_review")
 
-    def test_captionless_drawing_page_is_preserved_when_model_fails(self):
+    def test_captionless_drawing_page_is_reported_when_model_fails(self):
         automatic = {
             "error": "Model unavailable",
             "discovery": {"pages": [{
@@ -52,7 +52,7 @@ class EpubTests(unittest.TestCase):
         sections = [Section("A chapter", 2, 2, 0)]
         inventory = page_inventory(prepared, blocks, sections)
         self.assertEqual(inventory[2]["fallback_reason"], "unmatched_illustration")
-        self.assertEqual(insert_page_markers(blocks, sections[0], inventory)[0]["original"], "source-0002.xhtml")
+        self.assertNotIn("original", insert_page_markers(blocks, sections[0], inventory)[0])
         del automatic["error"]
         self.assertEqual(page_inventory(prepared, blocks, sections)[2]["status"], "reflowed")
 
@@ -113,13 +113,13 @@ class EpubTests(unittest.TestCase):
         sections = book_sections(outline, 5)
         self.assertEqual([(span.first_page, span.last_page) for span in sections], [(2, 2), (3, 4), (5, 5)])
         inventory = {
-            1: {"status": "cover"}, 2: {"status": "reflowed_with_source_image", "fallback_reason": "printed_contents"},
-            3: {"status": "reflowed_with_source_image"},
-            4: {"status": "blank"}, 5: {"status": "reflowed"},
+            1: {"status": "cover"}, 2: {"status": "reflowed", "fallback_reason": "printed_contents"},
+            3: {"status": "reflowed", "fallback_reason": "unmatched_illustration"},
+            4: {"status": "source_image_only"}, 5: {"status": "reflowed"},
         }
         book = {
             "title": "Example", "metadata": {"language": "en"}, "source": {"sha256": "example"},
-            "inventory": inventory, "snapshots": {1: png, 2: png, 3: png}, "sections": [
+            "inventory": inventory, "snapshots": {1: png, 4: png}, "sections": [
                 {"title": section.title, "depth": section.depth, "pages": [section.first_page, section.last_page],
                  "blocks": insert_page_markers([], section, inventory)}
                 for section in sections
@@ -139,18 +139,19 @@ class EpubTests(unittest.TestCase):
             with ZipFile(path) as archive:
                 chapter = ET.fromstring(archive.read("EPUB/section-002.xhtml"))
                 links = [node.get("href") for node in chapter.findall(".//{*}a")]
-                self.assertEqual(links, ["source-0003.xhtml", "section-003.xhtml#pdf-page-5"])
+                self.assertEqual(links, ["section-003.xhtml#pdf-page-5"])
                 contents = ET.fromstring(archive.read("EPUB/section-001.xhtml")).find(".//{*}nav")
                 self.assertEqual([node.get("href") for node in contents.findall(".//{*}a")], [
-                    "section-002.xhtml#pdf-page-3", "section-003.xhtml#pdf-page-5", "source-0002.xhtml",
+                    "section-002.xhtml#pdf-page-3", "section-003.xhtml#pdf-page-5",
                 ])
                 nav = ET.fromstring(archive.read("EPUB/nav.xhtml"))
                 page_list = nav.find('.//{*}nav[@{http://www.idpf.org/2007/ops}type="page-list"]')
                 self.assertEqual([node.text for node in page_list.findall(".//{*}a")], ["1", "2", "3", "4", "5"])
                 package = ET.fromstring(archive.read("EPUB/package.opf"))
                 self.assertEqual(package.find('.//{*}item[@properties="cover-image"]').get("href"), "images/source-0001.png")
-                self.assertEqual([item.get("idref") for item in package.findall('.//{*}itemref[@linear="no"]')],
-                                 ["source-0002", "source-0003"])
+                self.assertEqual(package.findall('.//{*}itemref[@linear="no"]'), [])
+                self.assertNotIn("EPUB/source-0003.xhtml", archive.namelist())
+                self.assertEqual(chapter.find(".//{*}img").get("src"), "images/source-0004.png")
 
 
 if __name__ == "__main__":

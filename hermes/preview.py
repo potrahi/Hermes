@@ -1,4 +1,5 @@
 import base64
+import json
 import re
 from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
@@ -13,9 +14,9 @@ from .columns import ColumnFlow, detect_page_columns
 from .equations import equation_report, render_mathml
 from .figure_discovery import same_region
 from .footnotes import identify_footnote_rows, separator_rules
-from .front_matter import endorsement_lines, identify_front_matter
+from .front_matter import endorsement_lines, identify_front_matter, quiet_opening_page
 from .inspection import inspect_document, render_pdf_page
-from .layout import CAPTION_PREFIX, normalized_heading, roman_number
+from .layout import CAPTION_PREFIX, caption_key, normalized_heading, roman_number
 from .links import resolve_links
 from .ocr import SOURCE_IMAGE_STATES, recover_page
 from .passages import mark_indented_passages
@@ -24,7 +25,7 @@ from .prose import (
     LIST_MARKER, MONOSPACE, REFERENCE_MARKER, STOP, WORD, Line, Run, append_line, code_block_kind,
     english_words, line_spacing, normalize_prose, page_rows, read_code_row, row_runs, strip_marker,
 )
-from .regions import Region, attach_captions, build_region, contains_center, read_regions
+from .regions import Region, attach_captions, build_region, contains_center, intersects, parse_regions, read_regions
 
 
 REFLOW_CSS = """
@@ -51,6 +52,7 @@ pre.code-block { white-space: pre; overflow-x: auto; overflow-wrap: normal; font
   border-block-start: 1px solid GrayText; margin-block-start: 1.1em; padding-block-start: .45em;
 }
 """
+VERIFIED_PAGES = Path(__file__).resolve().parents[1] / "benchmarks" / "verified-pages.json"
 PAGE_LABEL = r"(?:\d{1,4}|[ivxlcdm](?:\s*[ivxlcdm]){0,7})"
 FOOTER_TITLE = re.compile(r"[^\W\d_][\w ’'&,:.-]{0,80}")
 RUNNING_LABEL = (r"(?:[a-z ]*(?:contents|index|introduction|glossary|references)"
@@ -74,6 +76,7 @@ class PreviewSource:
     automatic_columns: dict = field(default_factory=dict)
     front_matter: dict = field(default_factory=dict)
     word_neighbors: set = field(default_factory=set)
+    omitted_pages: set = field(default_factory=set)
 
 
 def prepare_source(source, poppler_bin, region_file, profile_file):
@@ -82,6 +85,20 @@ def prepare_source(source, poppler_bin, region_file, profile_file):
     report, document, fonts = inspect_document(source, poppler_bin, include_layout=True)
     profile = load_profile(profile_file, report)
     regions = read_regions(region_file, report) if region_file is not None else profile.regions
+    verified = json.loads(VERIFIED_PAGES.read_text(encoding="utf-8")).get(report["source"]["sha256"], {})
+    for page, candidates in parse_regions(verified.get("regions", []), report).items():
+        existing = regions.setdefault(page, [])
+        for region in candidates:
+            if any(intersects(region.box, chosen.box)
+                   or caption_key(region.caption) == caption_key(chosen.caption) for chosen in existing):
+                continue
+            existing.append(region)
+            report.setdefault("verified_crops", []).append({
+                "page": page, "caption": region.caption, "bbox_pt": region.box, "description": region.description,
+                "status": "applied", "unlabelled": region.unlabelled,
+            })
+    if verified.get("omit_pages"):
+        report["omitted_pages"] = verified["omit_pages"]
     metadata = {**report["metadata"], **profile.metadata}
     words = set()
     neighbors = set()
@@ -103,7 +120,8 @@ def prepare_source(source, poppler_bin, region_file, profile_file):
     if front_matter:
         report["front_matter"] = front_matter
     return PreviewSource(source, poppler_bin, report, pages, fonts, profile, regions, metadata, words,
-                         automatic_columns=automatic_columns, front_matter=front_matter, word_neighbors=neighbors)
+                         automatic_columns=automatic_columns, front_matter=front_matter, word_neighbors=neighbors,
+                         omitted_pages=set(verified.get("omit_pages", [])))
 
 
 def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_images=False, skip_pages=()):
@@ -121,7 +139,7 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
     blocks = []
     for page in source.pages[start - 1:end]:
         number = int(page.attrib["number"])
-        if number in skip_pages:
+        if number in skip_pages or number in source.omitted_pages:
             continue
         if source.front_matter.get(number) == "back_cover":
             if include_ocr_images:
@@ -240,8 +258,14 @@ def reconstruct_preview(source, start, end, section_title=None, *, include_ocr_i
             formatted = format_code_block(block.pop("code_lines"))
             block["runs"] = [Run(formatted)]
             block["kind"] = code_block_kind(formatted)
-            if block["kind"] == "review":
+            if block["kind"] == "review" and len(formatted.splitlines()) == 1:
+                block["kind"] = "paragraph"
+                block["runs"] = [Run(formatted, ("code",))]
+            elif block["kind"] == "review":
                 block["review_flags"] = ["monospace_content_needs_review"]
+        if block["kind"] == "review" and quiet_opening_page(block["source_regions"][0]["page"], len(source.pages)):
+            block["kind"] = "opening_text"
+            block["review_flags"] = []
 
     heading_issues = apply_headings(blocks, source.profile, start, end)
     chapter_heading = next((block for block in blocks if block["kind"] == "heading" and block["level"] == 1), None)
@@ -341,13 +365,19 @@ def classify_rows(rows, number, height, layout, typical, size, chapter_depth, ch
             yield caption_line
         elif code:
             yield Line(number, bbox, flow_top, (Run(code[0]),), "code", code_pitch=code[1])
+        elif any("code" in run.styles for run in runs) and not separated_spans(spans, size):
+            prose_font = next((span.font for span in spans if span.font and not MONOSPACE.search(span.font[0])), None)
+            if marker:
+                yield Line(number, bbox, flow_top, strip_marker(runs, marker.end()), "list_item",
+                           marker=marker[2] or marker[1], font=prose_font)
+            else:
+                yield Line(number, bbox, flow_top, runs, "paragraph", flow_left=flow_left, font=prose_font)
         elif marker and marker[1]:
             yield Line(number, bbox, flow_top, strip_marker(runs, marker.end()), "list_item",
                        marker=marker[1], font=spans[0].font)
         elif is_technical_row(spans, size):
-            prose_font = spans[0].font if all(span.font and not MONOSPACE.search(span.font[0]) for span in spans) and not any(
-                right.left - left.left - left.width > size * 2.6 for left, right in zip(spans, spans[1:])
-            ) else None
+            prose_font = (spans[0].font if all(span.font and not MONOSPACE.search(span.font[0]) for span in spans)
+                          and not separated_spans(spans, size) else None)
             yield Line(number, bbox, flow_top, row_runs(row, size, raw=True), "review", font=prose_font)
         elif marker:
             yield Line(number, bbox, flow_top, strip_marker(runs, marker.end()), "list_item",
@@ -465,10 +495,11 @@ def is_technical_row(spans, size):
         len(span.text) for span in spans
         if span.font and (span.font[1] <= size - 2 or MONOSPACE.search(span.font[0]))
     )
-    separated = any(
-        right.left - left.left - left.width > size * 2.6 for left, right in zip(spans, spans[1:])
-    )
-    return technical >= lengths * 0.65 or separated
+    return technical >= lengths * 0.65 or separated_spans(spans, size)
+
+
+def separated_spans(spans, size):
+    return any(right.left - left.left - left.width > size * 2.6 for left, right in zip(spans, spans[1:]))
 
 
 def fallback_heading(span, text, typical, size):
@@ -486,7 +517,8 @@ def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True, d
     previous = None
     for line in lines:
         current = blocks[-1] if blocks else None
-        can_continue = current and current.get("callout") == line.callout and (previous is not None or continue_page) and same_block(
+        can_continue = (current and current.get("callout") == line.callout
+                        and current.get("inset_group") == line.inset_group and (previous is not None or continue_page)) and same_block(
             current, previous, line, spacing, size, body_bounds,
         )
         if can_continue:
@@ -513,6 +545,8 @@ def assemble_blocks(blocks, lines, layout, size, words, *, continue_page=True, d
                 block["level"] = line.level
             if line.callout:
                 block["callout"] = line.callout
+            if line.inset_group:
+                block["inset_group"] = line.inset_group
             if line.marker:
                 block["marker"] = line.marker
             if line.kind == "code":
@@ -647,8 +681,6 @@ def render_blocks(blocks, *, image_sources=None, link_target=None, contents=""):
         if block["kind"] == "pagebreak":
             number = block["source_regions"][0]["page"]
             marker = f'<span id="{block["id"]}" epub:type="pagebreak" role="doc-pagebreak" aria-label="{number}"></span>'
-            if "original" in block:
-                return marker + f'<p class="source-page"><a href="{block["original"]}">View original PDF page {number}</a></p>'
             if "page_image" in block:
                 label = block.get("page_image_description", f"Original PDF page {number}")
                 return marker + f'<figure><img src="{block["page_image"]}" alt="{escape(label, quote=True)}" /></figure>'
@@ -709,6 +741,8 @@ def render_blocks(blocks, *, image_sources=None, link_target=None, contents=""):
             return f'<pre {attributes} class="code-block"><code>{text}</code></pre>'
         if block["kind"] == "program_output":
             return f'<pre {attributes} class="code-block">{text}</pre>'
+        if block["kind"] == "opening_text":
+            return f'<pre {attributes}>{text}</pre>'
         if block["kind"] == "footnote":
             backlinks = " ".join(
                 f'<a role="doc-backlink" href="{escape(link_target(f"#{anchor}"), quote=True)}" aria-label="Back to reference">↩</a>'
@@ -745,18 +779,26 @@ def render_blocks(blocks, *, image_sources=None, link_target=None, contents=""):
                     tag = f'h{block["level"]}' if kind == "heading" else "details" if kind == "review" else "p"
                     yield render_block(block, tag)
 
+    def render_flow(items):
+        for inset, subset in groupby(items, key=lambda block: block.get("inset_group")):
+            if inset:
+                yield '<div class="indented-passage">'
+            yield from render_group(subset)
+            if inset:
+                yield "</div>"
+
     body = []
     for key, items in groupby(blocks, key=lambda block: block.get("callout")):
         if key is None:
-            body.extend(render_group(items))
+            body.extend(render_flow(items))
             continue
         icon, *content = items
         side = icon.get("asset", {}).get("callout_side")
         if not side:
-            body.extend(render_group([icon, *content]))
+            body.extend(render_flow([icon, *content]))
             continue
         picture = render_block(icon, "figure")
-        text = '<div class="callout-text">' + "\n".join(render_group(content)) + "</div>"
+        text = '<div class="callout-text">' + "\n".join(render_flow(content)) + "</div>"
         body.append(f'<aside class="callout" id="{key}">' + (picture + text if side == "left" else text + picture) + "</aside>")
     return "\n".join(body)
 

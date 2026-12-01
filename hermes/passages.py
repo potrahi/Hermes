@@ -1,7 +1,7 @@
 import re
 from dataclasses import replace
 
-from .prose import STOP, normalize_prose
+from .prose import LIST_MARKER, STOP, normalize_prose, strip_marker
 
 
 ATTRIBUTION = re.compile(r"^[—–]\s*\S")
@@ -40,10 +40,11 @@ def mark_indented_passages(lines, body_bounds, size):
             continue
         previous = lines[index - 1]
         left = previous.bbox[0]
-        if credit.bbox[0] < left - size * .5 or left < body_left + size * .85:
+        italic = mostly_italic(previous)
+        signed_italic = italic and credit.bbox[0] >= left + size * .7 and previous.font and previous.font[1] < size
+        if credit.bbox[0] < left - size * .5 or (left < body_left + size * .85 and not signed_italic):
             continue
         # A regular-weight quotation needs matching small type and a visibly inset body.
-        italic = mostly_italic(previous)
         if not italic and (not previous.font or previous.font[1] > size - 1
                            or not credit.font or abs(previous.font[1] - credit.font[1]) > .75):
             continue
@@ -84,6 +85,8 @@ def mark_indented_passages(lines, body_bounds, size):
                 or left < min(intro.bbox[0], body_left) + size * 1.25
                 or not size * .8 <= first.flow_top - intro.flow_top <= size * 3):
             continue
+        if mark_inset_list(result, index + 1, left, size):
+            continue
         end = index + 2
         while end < len(lines):
             line = result[end]
@@ -110,6 +113,37 @@ def mark_indented_passages(lines, body_bounds, size):
     for start, end in small_prose_passages(result, size):
         result[start:end] = [reflow(line, "inset") for line in result[start:end]]
     return result
+
+
+def mark_inset_list(lines, start, left, size):
+    end = start + 1
+    numbered = {}
+    while end < len(lines):
+        line = lines[end]
+        if (line.kind not in ("paragraph", "review", "list_item") or line.bbox[0] < left - size * .3
+                or not 0 < line.flow_top - lines[end - 1].flow_top <= size * 2.15):
+            break
+        if line.kind == "list_item" and line.marker and line.marker.isdecimal():
+            numbered[end] = int(line.marker), None
+        elif prose_line(line) and (marker := LIST_MARKER.match(line.text)) and marker[2]:
+            numbered[end] = int(marker[2]), marker.end()
+        elif not prose_line(line):
+            break
+        end += 1
+    if [number for number, _ in numbered.values()] != list(range(1, len(numbered) + 1)) or len(numbered) < 2:
+        return False
+    key = f"inset-{lines[start].page}-{round(lines[start].flow_top * 100)}"
+    for index in range(start, end):
+        line = lines[index]
+        if index in numbered:
+            number, offset = numbered[index]
+            if offset is not None:
+                line = reflow(line, "list_item")
+                line = replace(line, runs=strip_marker(line.runs, offset), marker=str(number))
+        else:
+            line = reflow(line, "paragraph")
+        lines[index] = replace(line, inset_group=key)
+    return True
 
 
 def small_prose_passages(lines, size):

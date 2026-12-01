@@ -1,4 +1,5 @@
 import base64
+import io
 import json
 import math
 from bisect import bisect_right
@@ -24,6 +25,7 @@ class Region:
     mathml: str | None = None
     unlabelled: bool = False
     continued: bool = False
+    rotation: int = 0
 
 
 def read_regions(path, report):
@@ -81,8 +83,11 @@ def parse_regions(items, report):
         unlabelled = item.get("unlabelled", False)
         if type(unlabelled) is not bool or (unlabelled and kind != "figure"):
             raise ValueError(f"Only a figure can be unlabelled in region {index}.")
+        rotation = item.get("rotation", 0)
+        if type(rotation) is not int or rotation not in (0, 90, 180, 270) or (rotation and kind != "figure"):
+            raise ValueError(f"Only figure regions support quarter-turn rotation (region {index}).")
         result[page].append(Region(box, caption.strip(), description.strip(), cols, rows, row_headers,
-                                   kind, mathml, unlabelled))
+                                   kind, mathml, unlabelled, rotation=rotation))
     return result
 
 
@@ -194,7 +199,19 @@ def build_region(region, source, page, fonts, directory):
         if table is not None:
             return "table", {**data, "rows": table, "row_headers": region.row_headers}
         data["fallback_reason"] = reason
-    data["image_base64"] = render_crop(source, number, region.box, directory)
+    if region.rotation:
+        png = render_crop_png(source, number, region.box, directory)
+        try:
+            from PIL import Image
+        except ImportError:
+            pass
+        else:
+            with Image.open(io.BytesIO(png)) as image, io.BytesIO() as output:
+                image.rotate(-region.rotation, expand=True).save(output, "PNG")
+                png = output.getvalue()
+        data["image_base64"] = base64.b64encode(png).decode("ascii")
+    else:
+        data["image_base64"] = render_crop(source, number, region.box, directory)
     return "figure", data
 
 

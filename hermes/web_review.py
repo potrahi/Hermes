@@ -4,8 +4,9 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from .crop_detection import caption_box, caption_description, choose_crop, numbered_captions
+from .front_matter import quiet_opening_page
 from .inspection import poppler_directory, run_poppler
-from .layout import normalized_heading
+from .layout import caption_key, normalized_heading
 from .profiles import BLOCK_ID
 from .regions import intersects, parse_regions
 
@@ -35,7 +36,7 @@ def editable_profile(fingerprint, directory, path=None):
 
 
 def region_key(page, caption):
-    return page, normalized_heading(caption)
+    return page, caption_key(caption)
 
 
 def layout_items(report, profile):
@@ -44,6 +45,9 @@ def layout_items(report, profile):
     return [
         item for item in report.get("review_report", {}).get("unresolved", [])
         if item["flag"] not in ("caption_not_matched", "ambiguous_line_end_hyphen")
+        and not (item.get("source_regions") and all(
+            quiet_opening_page(region["page"], report.get("page_count", 0)) for region in item["source_regions"]
+        ))
         and (item["block_id"], item["flag"]) not in accepted
     ]
 
@@ -108,7 +112,8 @@ def review_items(analysis, profile, epub_path):
 
     registered = {region_key(region["page"], region["caption"]): region for region in profile["regions"]}
     automatic = {region_key(item["page"], item["caption"]): item
-                 for item in analysis.get("automatic_crops", {}).get("items", [])}
+                 for item in (*analysis.get("automatic_crops", {}).get("items", []),
+                              *analysis.get("verified_crops", []))}
     candidates = {}
     for layout in analysis.get("layout", {}).get("pages", []):
         page = layout["page"]
@@ -186,7 +191,7 @@ def revised_profile(analysis, baseline, latest, candidates, payload):
     profile = {**latest, "regions": list(regions.values())}
     parsed = parse_regions(profile["regions"], analysis)
     protected = {}
-    for item in analysis.get("automatic_crops", {}).get("items", []):
+    for item in (*analysis.get("automatic_crops", {}).get("items", []), *analysis.get("verified_crops", [])):
         key = region_key(item["page"], item["caption"])
         if item.get("status") == "applied" and key not in available and key not in old_regions and item.get("bbox_pt"):
             protected.setdefault(item["page"], []).append(item["bbox_pt"])

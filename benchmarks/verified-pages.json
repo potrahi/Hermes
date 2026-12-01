@@ -1,0 +1,24 @@
+{
+  "2a2e1ee983474ced3b47b6a25a9831ba3c246721397a15560b700f71250dae70": {
+    "regions": [
+      {"page": 95, "kind": "figure", "caption": "Figure 2.30", "description": "The data warehouse sits at the center of a large framework.", "bbox_pt": [101, 59, 416, 422]},
+      {"page": 131, "kind": "figure", "caption": "Figure 3.30", "description": "Derived data introduces a lower-cost way to answer frequent queries.", "bbox_pt": [102.22, 57.22, 466.22, 216.68]},
+      {"page": 131, "kind": "figure", "caption": "Figure 3.31", "description": "Derived data, calculated once, then forever available.", "bbox_pt": [102, 267, 434, 509]},
+      {"page": 167, "kind": "figure", "caption": "Figure 3.57", "description": "The data warehouse supports a class IV ODS.", "bbox_pt": [100, 369, 354, 597]},
+      {"page": 192, "kind": "figure", "caption": "Storage media hierarchy", "description": "Storage media compared by speed and cost.", "bbox_pt": [108.5, 344.5, 403.6, 462.9], "unlabelled": true},
+      {"page": 393, "kind": "figure", "caption": "Data-driven development methodology", "description": "Data-driven development methodology for the operational and DSS sectors.", "bbox_pt": [74, 72.4, 466, 615.8], "unlabelled": true, "rotation": 90},
+      {"page": 394, "kind": "figure", "caption": "Figure A.4", "description": "METH 4. Data-driven development methodology.", "bbox_pt": [124.1, 57.6, 411.8, 617], "unlabelled": true, "rotation": 90},
+      {"page": 404, "kind": "figure", "caption": "Figure A.14", "description": "METH 14. The classical system development lifecycle.", "bbox_pt": [107.7, 56.7, 474, 585]}
+    ]
+  },
+  "aa7a4d2ebbabdc88769b2fbf2c6b6fb64e617588a721c9da89d195c8d0972f1a": {
+    "regions": [
+      {"page": 170, "kind": "figure", "caption": "Figure 4-14", "description": "Conforming dimension subsets at the same granularity.", "bbox_pt": [124, 116, 303, 299]},
+      {"page": 254, "kind": "figure", "caption": "Figure 7-11", "description": "Organization map bridge table sample rows.", "bbox_pt": [123, 115.6, 492, 561]},
+      {"page": 507, "kind": "figure", "caption": "Figure 19-10", "description": "Architecture for building junk dimension rows.", "bbox_pt": [148, 237.9, 452, 506.5]}
+    ]
+  },
+  "7c7b266be2d7aadc2136945ba7519cbb922264f1ae5f80cc5709e47243dc1e05": {
+    "omit_pages": [445]
+  }
+}

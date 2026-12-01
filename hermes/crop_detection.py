@@ -824,7 +824,8 @@ def add_automatic_crops(prepared, detector, progress):
     report = prepared.report
     front_matter = report.get("front_matter", {})
     layouts = [layout for layout in report["layout"]["pages"]
-               if layout["page"] != 1 and front_matter.get(layout["page"]) != "back_cover"]
+               if layout["page"] != 1 and front_matter.get(layout["page"]) != "back_cover"
+               and layout["page"] not in report.get("omitted_pages", ())]
     progress("Reading PDF image and drawing geometry", 7)
     native_errors = []
     icons_by_page = {}

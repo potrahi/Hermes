@@ -137,11 +137,15 @@ def page_inventory(prepared, blocks, sections, contents_pages=()):
 
     for page, reason in fallback.items():
         if page != 1:
-            inventory[page].update(status="reflowed_with_source_image", fallback_reason=reason)
+            inventory[page]["fallback_reason"] = reason
     missing = set(report["pages_without_text"])
     represented = {region["page"] for block in blocks for region in block["source_regions"]}
     missing.update(set(inventory) - represented)
     missing.difference_update(contents_pages)
+    omitted = report.get("omitted_pages", ())
+    missing.difference_update(omitted)
+    for page in omitted:
+        inventory[page].update(status="omitted", fallback_reason="publisher_advertisement")
     for page, kind in report.get("front_matter", {}).items():
         if kind == "back_cover":
             inventory[page].update(status="source_image_only", fallback_reason="back_cover")
@@ -151,7 +155,7 @@ def page_inventory(prepared, blocks, sections, contents_pages=()):
         if block["kind"] == "equation":
             page = block["source_regions"][0]["page"]
             if page in missing:
-                inventory[page].update(status="reflowed_with_source_image", fallback_reason="equation_on_image_page")
+                inventory[page]["fallback_reason"] = "equation_on_image_page"
                 missing.discard(page)
     for result in report.get("ocr", []):
         page, status = result["page"], result["status"]
@@ -160,7 +164,7 @@ def page_inventory(prepared, blocks, sections, contents_pages=()):
         inventory[page]["ocr_status"] = status
         if page != 1:
             inventory[page].update(
-                status="reflowed_with_source_image" if status == "recovered" else "source_image_only",
+                status="reflowed" if status == "recovered" else "source_image_only",
                 fallback_reason="ocr_" + status,
             )
         missing.discard(page)
@@ -183,11 +187,6 @@ def insert_page_markers(blocks, section, inventory):
     def marker(number):
         block = {"kind": "pagebreak", "id": page_anchor(number), "source_regions": [{"page": number}]}
         status = inventory[number]["status"]
-        if status == "cover" and "ocr_status" in inventory[number]:
-            block["original"] = "cover.xhtml"
-        if status == "reflowed_with_source_image":
-            if inventory[number].get("fallback_reason") != "printed_contents":
-                block["original"] = f"source-{number:04}.xhtml"
         if status == "source_image_only":
             block["page_image"] = f"images/source-{number:04}.png"
             if inventory[number].get("fallback_reason") == "back_cover":
@@ -247,7 +246,7 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
     inventory = page_inventory(prepared, blocks, sections, contents_pages)
     pages = [
         page for page, row in inventory.items()
-        if row["status"] in ("cover", "source_image_only", "reflowed_with_source_image")
+        if row["status"] in ("cover", "source_image_only")
     ]
     snapshots = snapshot_pages(prepared, pages, progress)
     title = prepared.metadata.get("title", source.stem)
@@ -268,7 +267,8 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
         "review": {
             "schema_version": 1, "source": report["source"], "page_count": total,
             "pages_without_text": report["pages_without_text"], "pages": list(inventory.values()),
-            **{key: report[key] for key in ("reading_order", "ocr", "automatic_crops", "front_matter") if key in report},
+            **{key: report[key] for key in ("reading_order", "ocr", "automatic_crops", "front_matter", "verified_crops")
+               if key in report},
             **({"equations": equations} if equations else {}),
             "link_summary": links,
             "review_report": review_report(blocks, prepared.profile, 1, total, heading_issues),

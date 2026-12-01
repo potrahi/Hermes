@@ -10,6 +10,13 @@ from hermes.web_review import (
 
 
 class ReviewTests(unittest.TestCase):
+    def test_opening_matter_does_not_enter_the_browser_layout_queue(self):
+        items = [{"block_id": f"p{page}-100-100", "flag": "technical_content_pending",
+                  "source_regions": [{"page": page}]} for page in (4, 6, 8, 20)]
+        report = {"page_count": 200, "review_report": {"unresolved": items}}
+        self.assertEqual(layout_items(report, {}), items[-1:])
+        self.assertEqual(report["review_report"]["unresolved"], items)
+
     def test_unresolved_table_can_be_saved_as_an_image_crop(self):
         analysis = {
             "page_count": 1, "pages": [{"width_pt": 200, "height_pt": 200}],

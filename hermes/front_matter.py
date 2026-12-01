@@ -9,6 +9,10 @@ ISBN = re.compile(r"\bISBN(?:[- ]1[03])?\s*:?\s*(?:\d[ -]?){9,13}\b", re.I)
 PRICE = re.compile(r"[$€£]\s*\d+(?:[.,]\d{2})\b")
 
 
+def quiet_opening_page(page, page_count):
+    return page_count >= 30 and 1 <= page <= 8
+
+
 def is_back_cover(page, fonts, title):
     height = float(page.get("height"))
     spans = list(read_spans(page, fonts))
