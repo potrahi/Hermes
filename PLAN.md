@@ -25,12 +25,12 @@ Hermes converts PDF books into reflowable EPUB 3.3 for Apple Books. The target i
 | Device check pending | 14. Verify the complete reading experience in Apple Books | Device checks for full-book navigation, text resizing, code copy, tables, image-only pages, and equations | Open representative EPUBs on an iPhone, record the results, and fix any rendering or navigation issues. |
 | Done | 15. Pilot automatic illustration crops | Local PP-DocLayout-S, on-demand suggestions, and automatic figure crops for unambiguous caption matches | Compared 16 figures across the four local books. Verified a PDF upload, automatic crops, an on-demand suggestion, and a revision through the browser API. The downloaded sample passed EPUBCheck. |
 | Automated checks done | 15a–15g. Automate the complete illustration crop workflow | Find, crop, validate, and insert illustrations from a single PDF upload | All 24 reference figures pass. Every detected figure caption in the complete Inmon and Toolkit exports has an attached crop. Apple Books spot checks remain open. |
-| Next | 16. Convert scanned and mixed PDFs automatically | Page classification, local OCR and language selection, layout recovery, and page image fallback | Convert scan-only and mixed PDFs from the browser without a book-specific profile. Check text coverage, order, and fallback pages. |
-| Planned | 17. Broaden book coverage | Benchmarks and fixes for prose, illustrated books, and multicolumn layouts | Verify representative books against reference pages and rerun the technical-book checks. |
-| Planned | 18. Run conversions concurrently | A configurable number of local workers behind the existing browser queue | Compare one and two workers, verify independent jobs, and record time and resource use. |
-| Planned | 19. Package Hermes for Docker and Raspberry Pi | Dockerfile, Compose configuration, persistent data, and a tested Linux ARM64 path | Build for AMD64 and ARM64, test persistence and access, and run representative conversions on a physical Raspberry Pi. |
+| Automated checks passed | 16. Convert scanned and mixed PDFs automatically | Page classification, local OCR and language selection, layout recovery, and page image fallback | English, German, sideways scans, and a partial text layer passed through the upload API. Physical Apple Books checks remain open. |
+| Automated checks passed | 17. Broaden book coverage | Benchmarks and fixes for prose, illustrated books, and multicolumn layouts | Five reference books passed EPUBCheck. All 24 technical reference figures still pass with and without profiles. Physical Apple Books checks remain open. |
+| Done | 18. Run conversions concurrently | A configurable number of local workers behind the existing browser queue | Measured one and two workers on Windows. Verified queued jobs, isolated failures, and concurrent corrections to the same PDF. |
+| Physical Pi check pending | 19. Package Hermes for Docker and Raspberry Pi | Dockerfile, Compose configuration, persistent data, and a Linux ARM64 image | AMD64 service, data restore, and an ARM64 mixed-book conversion under emulation verified. Pi performance and model compatibility still require a physical board. |
 
-## Next implementation steps
+## Implementation and verification checklist
 
 ### 16. Automatic OCR
 
@@ -60,7 +60,7 @@ Hermes converts PDF books into reflowable EPUB 3.3 for Apple Books. The target i
 
 ## Windows restart checkpoint
 
-The Windows CLI and browser server can use the project-local Poppler binaries under `tools/poppler/Library/bin`. A conversion with the above-caption control PDF and the 24-figure reference run passed with portable Poppler. Step 14 tracks the remaining physical-device checks. Step 16 is the next implementation milestone.
+The Windows CLI and browser server can use the project-local Poppler binaries under `tools/poppler/Library/bin`. A conversion with the above-caption control PDF and the 24-figure reference run passed with portable Poppler. Steps 14, 16, 17, and 19 track the remaining physical-device checks. Automated benchmark results are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Illustration crop plan
 

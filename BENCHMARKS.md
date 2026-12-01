@@ -1,5 +1,24 @@
 # Additional PDF benchmarks
 
+## OCR, book layout, and queue coverage
+
+Generate the fixtures with `python -m benchmarks.book_fixtures tmp/pdfs/hermes-book-fixtures`. The generator requires ReportLab, Pillow, and Poppler. With Hermes running and English and German OCR data installed, use `python -m benchmarks.book_quality tmp/pdfs/hermes-book-fixtures --url http://127.0.0.1:8765` to upload the files and verify the resulting books.
+
+The corpus checks native prose with chapters, dialogue, and italics, an English scan, mixed content with a blank page, a full-page illustration, a sideways scan, and a scan whose only native text is a folio, a German scan, and a wide introduction followed by two columns. The English scan's first page had a 1.02% character error rate in the AMD64 container. The five packages passed EPUBCheck 5.3.0. The technical regression suite still passed all 24 reference figures, both with and without book profiles. These small fixtures cover specific layouts. No physical Apple Books checks have been recorded for them.
+
+One Windows queue run used a three-page text PDF, a two-page scan with Tesseract, and a 12-page Fundamentals of Data Engineering extract with PP-DocLayout-S. Memory is the sampled peak of summed process-tree RSS, which can count shared pages more than once. CPU time is sampled across the process tree and can undercount short-lived processes.
+
+| Workers | Batch time | Text PDF | Scan | Technical extract | Peak RSS | Sampled CPU time |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 12.39 s | 0.55 s | 5.89 s | 5.81 s | 442 MiB | 12.19 s |
+| 2 | 6.58 s | 0.50 s | 5.90 s | 5.94 s | 785 MiB | 12.47 s |
+
+Two workers shortened this batch and used more memory. It remains optional, with one worker as the default. The concurrent queue test also exercises a failed conversion alongside two successful jobs and verifies that the third job waits for a slot.
+
+On Docker AMD64, all five jobs remained downloadable after container recreation and after restoring a backup to a separate volume. The host published the loopback port and rejected unexpected Host and Origin values. The ARM64 image started under emulation and converted the mixed PDF through the same HTTP API. The expected pages were recovered, and the blank and illustration pages kept their expected roles. Compare conversion times, peak memory, and disk usage on a physical Pi before sizing a deployment.
+
+## Historical technical-book baselines
+
 These baselines were generated with Hermes at commit `33ba643`, before adding code and link reconstruction. The PDFs and generated reports are local files. Page numbers are 1-based PDF positions.
 
 | Book | Pages | Pages with extractable text | Outline entries | Sample |

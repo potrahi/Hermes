@@ -1,6 +1,6 @@
 # Hermes
 
-Convert technical PDFs to reflowable EPUBs for Apple Books. Hermes runs locally in your browser.
+Convert PDF books to reflowable EPUBs for Apple Books. Hermes runs locally in your browser.
 
 ## Quick start
 
@@ -28,6 +28,46 @@ Open [Hermes](http://127.0.0.1:8765/). Keep the terminal open and press Ctrl+C t
 3. To free disk space, select an entry in **Recent conversions**, click **Delete conversion**, and confirm. This removes its EPUB, reports, and unsubmitted crop drafts. Hermes keeps saved book corrections and retains an uploaded PDF while another conversion still uses it. You can delete an active job after it finishes.
 
 Jobs are stored in `output/web-jobs/`, and saved book corrections in `output/web-jobs/book-profiles/`. Back up that profiles directory if you want to take your saved corrections to another installation. Hermes can reuse them when you upload the same PDF.
+
+## Scanned books
+
+Install [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) and the language data for your books. On Windows, use an installer linked by the Tesseract project and add it to PATH if installed outside the default location. On macOS, use `brew install tesseract` and `brew install tesseract-lang` for additional languages. On Debian or Ubuntu, use `sudo apt install tesseract-ocr tesseract-ocr-eng` and install other language packages as needed, for example `tesseract-ocr-deu`.
+
+Hermes checks pages without extractable text and scans whose only native text is a page number when PDFium is available. It reflows readable OCR paragraphs and keeps a page image when recognition is unavailable or inconclusive. Use the **Scan language** field for a code such as `eng`, `deu`, or `eng+deu`. Run `tesseract --list-langs` to see the installed choices. An empty field disables automatic OCR. The CLI equivalents are `--ocr-language deu` and `--no-ocr`. Existing per-book OCR profiles still take precedence.
+
+## Parallel conversions
+
+The server runs one conversion at a time by default. To run up to two, start it with:
+
+```text
+python scripts/project.py serve --workers 2
+```
+
+Each running book can use its own crop model and OCR subprocess. Use one worker on a small device. See [the queue benchmark](BENCHMARKS.md#ocr-book-layout-and-queue-coverage) for the time and memory measurements.
+
+## Docker and Raspberry Pi
+
+Install Docker Engine and its Compose plugin. On a Pi, use 64-bit Raspberry Pi OS and follow Docker's Debian ARM64 instructions. From the cloned repository:
+
+```sh
+docker compose up --build -d
+```
+
+Open [Hermes](http://127.0.0.1:8765/) on the Docker host. From another computer, open an SSH tunnel to the Pi and keep it open while using the browser:
+
+```sh
+ssh -N -L 8765:127.0.0.1:8765 your-user@your-pi
+```
+
+The app publishes only the host's loopback port and uses one Hermes service. If 8765 is already in use, set `HERMES_PORT=18765` in the Compose `.env` file and use that port in the browser and at both ends of the SSH tunnel. The image includes English OCR. Set `HERMES_OCR_LANGUAGES=eng deu` or similar in `.env` and rebuild to add language packages. Set `HERMES_WORKERS=2` to opt into two workers.
+
+The container includes basic figure recovery from PDF geometry and manual crop review. PP-DocLayout-S remains optional in the native setup. The container has been tested on AMD64 and ARM64 under emulation. Physical Raspberry Pi measurements are pending.
+
+- Use `docker compose logs -f hermes` for startup logs and `docker compose stop` to stop the service. Saved jobs and profiles live in the `hermes-data` volume.
+- To back up data, stop Hermes and copy `/data` with `docker compose cp hermes:/data/. ./hermes-backup`. For a restore, copy that backup into a fresh volume and make its files writable by the container's user, UID and GID `10001`. Start Hermes and check jobs and downloads before retiring the previous volume.
+- To rebuild after an update, pull the desired Git revision and run `docker compose up --build -d` again with the same Compose project name.
+
+[Docker Engine for Raspberry Pi](https://docs.docker.com/engine/install/raspberry-pi-os/) · [Docker Compose plugin](https://docs.docker.com/compose/install/linux/)
 
 ## Troubleshooting
 

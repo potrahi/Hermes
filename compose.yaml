@@ -1,0 +1,16 @@
+services:
+  hermes:
+    build:
+      context: .
+      args:
+        OCR_LANGUAGES: "${HERMES_OCR_LANGUAGES:-eng}"
+    command: ["--workers", "${HERMES_WORKERS:-1}", "--browser-port", "${HERMES_PORT:-8765}"]
+    ports:
+      - "127.0.0.1:${HERMES_PORT:-8765}:8765"
+    volumes:
+      - hermes-data:/data
+    restart: unless-stopped
+    stop_grace_period: 15s
+
+volumes:
+  hermes-data:

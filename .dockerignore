@@ -1,0 +1,13 @@
+**
+!Dockerfile
+!hermes/
+!hermes/**
+!benchmarks/
+!benchmarks/profiles/
+!benchmarks/profiles/**
+!benchmarks/regions/
+!benchmarks/regions/**
+!benchmarks/verified-pages.json
+!scripts/
+!scripts/project.py
+**/__pycache__/
