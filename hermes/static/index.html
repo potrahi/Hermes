@@ -11,12 +11,18 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="shell brand"><span class="mark" aria-hidden="true">H</span><span>Hermes</span></div>
+    <div class="shell topbar-inner">
+      <a class="brand" href="/"><span class="mark" aria-hidden="true">H</span><span>Hermes</span></a>
+      <nav class="page-nav" aria-label="Hermes">
+        <a id="convert-link" href="/">Convert</a>
+        <a id="history-link" href="/?view=history">History</a>
+      </nav>
+    </div>
   </header>
   <main class="shell">
-    <h1>Convert PDF to EPUB</h1>
-    <div class="workspace">
-      <section class="card" aria-label="Source PDF">
+    <h1 id="page-title">Convert PDF to EPUB</h1>
+    <div class="workspace" id="workspace">
+      <section class="card" id="convert-panel" aria-label="Source PDF">
         <form id="convert-form">
           <input type="file" id="source-file" class="visually-hidden" accept="application/pdf,.pdf">
           <label class="drop-zone" id="drop-zone" for="source-file">
@@ -32,11 +38,9 @@
             <summary>Conversion options</summary>
             <div class="option-fields">
               <label for="ocr-language">Scan language</label>
-              <input id="ocr-language" type="text" value="eng" maxlength="80" spellcheck="false"
-                     autocapitalize="off" list="ocr-options" aria-describedby="ocr-hint">
-              <datalist id="ocr-options"></datalist>
-              <p class="muted" id="ocr-hint">Use a language code such as eng or rus. Leave blank to keep scans as images.</p>
-              <p class="muted" id="ocr-availability" role="status" hidden></p>
+              <select id="ocr-language" disabled>
+                <option value="">Keep scans as images</option>
+              </select>
               <label id="artwork-settings" hidden>
                 Artwork detection
                 <select id="artwork-detection">
@@ -48,7 +52,12 @@
           </details>
         </form>
       </section>
-      <section class="card result" id="job-result" aria-label="Conversion" hidden>
+      <section class="card history-list" id="history-panel" aria-label="Recent conversions" hidden>
+        <p id="empty-history" class="muted">No conversions yet.</p>
+        <ul id="jobs" class="jobs"></ul>
+      </section>
+      <div class="job-area" id="job-area" hidden>
+        <section class="card result" id="job-result" aria-label="Conversion" hidden>
           <h3 id="job-name"></h3>
           <p id="job-revision" class="muted" hidden>Revised conversion</p>
           <p id="job-stage" role="status"></p>
@@ -57,104 +66,96 @@
           <p id="ocr-warning" class="error" role="status" hidden></p>
           <div class="downloads">
             <a class="primary download" id="download-epub" hidden>Download EPUB</a>
-            <button type="button" id="retry" class="secondary" hidden>Retry conversion</button>
+            <a id="view-job" hidden>View in history</a>
           </div>
-          <details class="disclosure" id="job-actions" hidden>
-            <summary>More actions</summary>
+          <div id="job-actions" hidden>
             <p id="crop-warning" class="error" role="status" hidden></p>
-            <div id="downloads" class="downloads" hidden>
-              <button type="button" id="open-review" class="secondary">Review crops</button>
-              <button type="button" id="open-layout-review" class="secondary">Review layout</button>
-              <a id="download-analysis">PDF analysis</a>
-              <a id="download-review">Review report</a>
-            </div>
             <div class="downloads">
+              <button type="button" id="open-review" class="secondary" hidden>Review crops</button>
+              <button type="button" id="open-layout-review" class="secondary" hidden>Review layout</button>
+              <button type="button" id="retry" class="secondary" hidden>Retry conversion</button>
               <a id="diagnostic-log" hidden download>Download diagnostic log</a>
               <button type="button" id="delete-conversion" class="secondary danger" hidden>Delete conversion</button>
             </div>
             <p id="delete-error" class="error" role="alert" hidden></p>
-          </details>
-      </section>
-    </div>
-    <section class="card review-panel" id="figure-review" aria-labelledby="figure-review-heading" hidden>
-      <div class="review-heading">
-        <h2 id="figure-review-heading" tabindex="-1">Review crops</h2>
-        <button type="button" id="close-review" class="secondary">Close review</button>
-      </div>
-      <p id="review-message" class="muted" role="status"></p>
-      <form id="review-form" hidden>
-        <label for="review-item">Figure or table needing a crop check</label>
-        <select id="review-item"></select>
-        <div class="review-comparison" id="review-comparison" hidden>
-          <figure>
-            <figcaption id="source-figure-caption">Source PDF page</figcaption>
-            <div class="crop-frame">
-              <img id="review-source" alt="Original PDF page">
-              <canvas id="crop-overlay" aria-hidden="true"></canvas>
-            </div>
-          </figure>
-          <figure>
-            <figcaption id="converted-crop-caption">Current EPUB</figcaption>
-            <img id="review-rendered" alt="Current EPUB crop" hidden>
-            <pre id="review-text" class="converted-text" hidden></pre>
-          </figure>
-        </div>
-        <fieldset>
-          <legend>Crop bounds in PDF points</legend>
-          <p class="muted">Draw a rectangle on the source page or enter the bounds below.</p>
-          <div class="crop-fields">
-            <label>Left <input id="crop-left" type="number" min="0" step="0.01"></label>
-            <label>Top <input id="crop-top" type="number" min="0" step="0.01"></label>
-            <label>Right <input id="crop-right" type="number" min="0" step="0.01"></label>
-            <label>Bottom <input id="crop-bottom" type="number" min="0" step="0.01"></label>
           </div>
-        </fieldset>
-        <label for="crop-description">Image description</label>
-        <textarea id="crop-description" maxlength="1000" rows="2"></textarea>
-        <p id="review-error" class="error" role="alert" hidden></p>
-        <button type="button" id="suggest-crop" class="secondary" hidden>Suggest crop</button>
-        <button type="button" id="discard-crop" class="secondary" disabled>Discard this draft</button>
-        <p id="review-draft-count" class="muted" role="status"></p>
-        <button type="submit" class="primary" id="save-revision" disabled>Apply drafts and rebuild EPUB</button>
-      </form>
-    </section>
-    <section class="card review-panel" id="layout-review" aria-labelledby="layout-review-heading" hidden>
-      <div class="review-heading">
-        <h2 id="layout-review-heading" tabindex="-1">Review layout</h2>
-        <button type="button" id="close-layout-review" class="secondary">Close review</button>
-      </div>
-      <p id="layout-review-message" class="muted" role="status"></p>
-      <div id="layout-review-controls" hidden>
-        <label for="layout-review-item">Issue needing a check</label>
-        <select id="layout-review-item"></select>
-        <div class="review-comparison" id="layout-comparison" hidden>
-          <figure>
-            <figcaption id="layout-source-caption">Source PDF</figcaption>
-            <div id="layout-page-choice" hidden>
-              <label for="layout-page">PDF page</label>
-              <select id="layout-page"></select>
+        </section>
+        <section class="card review-panel" id="figure-review" aria-labelledby="figure-review-heading" hidden>
+          <div class="review-heading">
+            <h2 id="figure-review-heading" tabindex="-1">Review crops</h2>
+            <button type="button" id="close-review" class="secondary">Close review</button>
+          </div>
+          <p id="review-message" class="muted" role="status"></p>
+          <form id="review-form" hidden>
+            <label for="review-item">Figure or table needing a crop check</label>
+            <select id="review-item"></select>
+            <div class="review-comparison" id="review-comparison" hidden>
+              <figure>
+                <figcaption id="source-figure-caption">Source PDF page</figcaption>
+                <div class="crop-frame">
+                  <img id="review-source" alt="Original PDF page">
+                  <canvas id="crop-overlay" aria-hidden="true"></canvas>
+                </div>
+              </figure>
+              <figure>
+                <figcaption id="converted-crop-caption">Current EPUB</figcaption>
+                <img id="review-rendered" alt="Current EPUB crop" hidden>
+                <pre id="review-text" class="converted-text" hidden></pre>
+              </figure>
             </div>
-            <div class="crop-frame">
-              <img id="layout-source" alt="Original PDF page">
-              <div id="layout-region" aria-hidden="true" hidden></div>
+            <fieldset>
+              <legend>Crop bounds in PDF points</legend>
+              <p class="muted">Draw a rectangle on the source page or enter the bounds below.</p>
+              <div class="crop-fields">
+                <label>Left <input id="crop-left" type="number" min="0" step="0.01"></label>
+                <label>Top <input id="crop-top" type="number" min="0" step="0.01"></label>
+                <label>Right <input id="crop-right" type="number" min="0" step="0.01"></label>
+                <label>Bottom <input id="crop-bottom" type="number" min="0" step="0.01"></label>
+              </div>
+            </fieldset>
+            <label for="crop-description">Image description</label>
+            <textarea id="crop-description" maxlength="1000" rows="2"></textarea>
+            <p id="review-error" class="error" role="alert" hidden></p>
+            <button type="button" id="suggest-crop" class="secondary" hidden>Suggest crop</button>
+            <button type="button" id="discard-crop" class="secondary" disabled>Discard this draft</button>
+            <p id="review-draft-count" class="muted" role="status"></p>
+            <button type="submit" class="primary" id="save-revision" disabled>Apply drafts and rebuild EPUB</button>
+          </form>
+        </section>
+        <section class="card review-panel" id="layout-review" aria-labelledby="layout-review-heading" hidden>
+          <div class="review-heading">
+            <h2 id="layout-review-heading" tabindex="-1">Review layout</h2>
+            <button type="button" id="close-layout-review" class="secondary">Close review</button>
+          </div>
+          <p id="layout-review-message" class="muted" role="status"></p>
+          <div id="layout-review-controls" hidden>
+            <label for="layout-review-item">Issue needing a check</label>
+            <select id="layout-review-item"></select>
+            <div class="review-comparison" id="layout-comparison" hidden>
+              <figure>
+                <figcaption id="layout-source-caption">Source PDF</figcaption>
+                <div id="layout-page-choice" hidden>
+                  <label for="layout-page">PDF page</label>
+                  <select id="layout-page"></select>
+                </div>
+                <div class="crop-frame">
+                  <img id="layout-source" alt="Original PDF page">
+                  <div id="layout-region" aria-hidden="true" hidden></div>
+                </div>
+                <p id="layout-source-error" class="error" role="status" hidden></p>
+              </figure>
+              <figure>
+                <figcaption>Current EPUB excerpt</figcaption>
+                <img id="layout-rendered" alt="Image from the current EPUB" hidden>
+                <pre id="layout-text" class="converted-text"></pre>
+              </figure>
             </div>
-            <p id="layout-source-error" class="error" role="status" hidden></p>
-          </figure>
-          <figure>
-            <figcaption>Current EPUB excerpt</figcaption>
-            <img id="layout-rendered" alt="Image from the current EPUB" hidden>
-            <pre id="layout-text" class="converted-text"></pre>
-          </figure>
-        </div>
-        <p id="layout-review-error" class="error" role="alert" hidden></p>
-        <button type="button" id="accept-layout-review" class="primary" disabled>Mark reviewed</button>
+            <p id="layout-review-error" class="error" role="alert" hidden></p>
+            <button type="button" id="accept-layout-review" class="primary" disabled>Mark reviewed</button>
+          </div>
+        </section>
       </div>
-    </section>
-    <details class="disclosure history">
-      <summary>Recent conversions</summary>
-      <p id="empty-history" class="muted">No conversions yet.</p>
-      <ul id="jobs" class="jobs"></ul>
-    </details>
+    </div>
     <p id="connection-error" class="error" role="status" hidden></p>
   </main>
 </body>

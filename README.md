@@ -24,18 +24,18 @@ Open [Hermes](http://127.0.0.1:8765/). Keep the terminal open and press Ctrl+C t
 ## Convert and manage books
 
 1. Choose or drop a PDF and select **Convert to EPUB**. Download the EPUB when the job is ready, then open it in Apple Books.
-2. Use **Review crops** to fix unresolved figure and table crops. Draw each correction, then select **Apply drafts and rebuild EPUB** once. Use **Review layout** to compare flagged blocks with the PDF and mark them reviewed. Ambiguous line-end hyphens are recorded in the downloadable review report.
-3. To free disk space, select an entry in **Recent conversions**, click **Delete conversion**, and confirm. This removes its EPUB, reports, and unsubmitted crop drafts. Hermes keeps saved book corrections and retains an uploaded PDF while another conversion still uses it. You can delete an active job after it finishes.
+2. Open **History** and select a conversion. Use **Review crops** to fix unresolved figure and table crops. Draw each correction, then select **Apply drafts and rebuild EPUB** once. Use **Review layout** to compare flagged blocks with the PDF and mark them reviewed.
+3. In **History**, select **Delete conversion** and confirm to remove its EPUB, reports, and unsubmitted crop drafts. Hermes keeps saved book corrections and retains an uploaded PDF while another conversion still uses it. You can delete an active job after it finishes.
 
 Jobs are stored in `output/web-jobs/`, and saved book corrections in `output/web-jobs/book-profiles/`. Back up that profiles directory if you want to take your saved corrections to another installation. Hermes can reuse them when you upload the same PDF.
 
-The default conversion uses the same layout rules for every book. Open **Conversion options** to set the scan language and, when the layout model is installed, choose how to find artwork. Open **More actions** for review, reports, and deletion. **Recent conversions** opens the saved history. To apply a custom profile explicitly, use `--profile` on the CLI or start the browser server with `--profiles-dir`. The CLI equivalent of **PDF geometry only** is `--geometry-only` on a full export.
+Open **Conversion options** to choose an installed scan language and, when the layout model is installed, choose how to find artwork. To apply a custom profile explicitly, use `--profile` on the CLI or start the browser server with `--profiles-dir`. The CLI equivalent of **PDF geometry only** is `--geometry-only` on a full export.
 
 ## Scanned books
 
 Install [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) and the language data for your books. On Windows, use an installer linked by the Tesseract project and add it to PATH if installed outside the default location. Run Hermes setup again to add Russian data under `tools/tessdata/` if the Tesseract installation lacks it. On macOS, use `brew install tesseract` and `brew install tesseract-lang` for additional languages. On Debian or Ubuntu, use `sudo apt install tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus`.
 
-Hermes checks pages without extractable text and scans whose only native text is a page number when PDFium is available. It reflows readable OCR paragraphs and keeps a page image when recognition is unavailable or inconclusive. In **Conversion options**, use a code such as `eng`, `rus`, or `eng+rus`. An empty field disables automatic OCR. The CLI equivalents are `--ocr-language rus` and `--no-ocr`. Existing per-book OCR profiles still take precedence. After installing missing language data, restart Hermes and use **Retry OCR** to reuse the uploaded PDF.
+Hermes uses native text directly. It runs OCR on pages without extractable text and, with PDFium, on scans whose only native text is a page number. Pages with inconclusive recognition remain images. Choose a language from **Conversion options** or select **Keep scans as images** to skip automatic OCR. Installed languages are listed when Hermes starts. The CLI also accepts combinations such as `--ocr-language eng+rus` and supports `--no-ocr`. Existing per-book OCR profiles still take precedence. After installing missing language data, restart Hermes and use **Retry OCR** from **History** to reuse the uploaded PDF.
 
 ## Parallel conversions
 

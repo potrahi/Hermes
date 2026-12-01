@@ -7,12 +7,11 @@ const dropZone = byId("drop-zone");
 const submit = byId("submit");
 const retry = byId("retry");
 const deleteConversion = byId("delete-conversion");
-const history = byId("jobs");
-const downloads = {
-  epub: byId("download-epub"),
-  analysis: byId("download-analysis"),
-  review: byId("download-review"),
-};
+const historyList = byId("jobs");
+const epubDownload = byId("download-epub");
+const scanLanguage = byId("ocr-language");
+const params = new URLSearchParams(location.search);
+const historyView = params.get("view") === "history";
 const labels = {
   queued: "Queued",
   running: "In progress",
@@ -23,14 +22,15 @@ const labels = {
 };
 
 let selectedFile = null;
-let selectedJob = null;
+let selectedJob = historyView ? params.get("job") : null;
 let jobs = [];
-let ocrLanguages = [];
+let ready = false;
 let uploading = false;
 let retrying = false;
 let deleting = false;
 let activeRefresh = 0;
 let timer;
+let renderedHistory = "";
 
 function showMessage(id, value) {
   const element = byId(id);
@@ -46,7 +46,7 @@ function selectFile(file) {
     ? `${size >= 1024 ? `${(size / 1024).toFixed(1)} MB` : `${Math.ceil(size)} KB`} · choose another file`
     : "or drop one here";
   showMessage("upload-error", file && !selectedFile ? "Choose a file with a .pdf extension." : "");
-  submit.disabled = !selectedFile || uploading;
+  submit.disabled = !selectedFile || uploading || !ready;
 }
 
 async function request(path, options) {
@@ -57,13 +57,9 @@ async function request(path, options) {
 }
 
 function renderResult(job) {
+  byId("job-area").hidden = !job;
   byId("job-result").hidden = !job;
-  const actions = byId("job-actions");
-  if (actions.dataset.jobId !== job?.id) {
-    actions.open = false;
-    actions.dataset.jobId = job?.id ?? "";
-  }
-  document.dispatchEvent(new CustomEvent("hermes:selection", { detail: job?.id ?? null }));
+  if (historyView) document.dispatchEvent(new CustomEvent("hermes:selection", { detail: job?.id ?? null }));
   if (!job) return;
   byId("job-name").textContent = job.filename;
   byId("job-revision").hidden = !job.revised_from;
@@ -72,9 +68,7 @@ function renderResult(job) {
   progress.value = job.percent;
   progress.hidden = !["queued", "running"].includes(job.status);
   showMessage("job-error", job.error || "");
-  showMessage("crop-warning", job.crop_error
-    ? `Automatic crop detection stopped. The EPUB is ready. See the review report for crop decisions. ${job.crop_error}`
-    : "");
+  showMessage("crop-warning", job.crop_error ? "Some illustrations may need a crop check." : "");
   const incompleteOcr = job.status === "completed" && Boolean(job.ocr_error);
   showMessage("ocr-warning", incompleteOcr
     ? "OCR could not finish. The EPUB includes images for the affected pages. See the diagnostic log for details."
@@ -87,20 +81,28 @@ function renderResult(job) {
   retry.disabled = retrying;
   deleteConversion.hidden = ["queued", "running"].includes(job.status);
   deleteConversion.disabled = deleting;
-  actions.hidden = deleteConversion.hidden && !job.diagnostic_log && !job.downloads;
-  byId("downloads").hidden = !job.downloads;
-  downloads.epub.hidden = !job.downloads;
-  for (const [key, link] of Object.entries(downloads)) {
-    if (job.downloads) link.href = job.downloads[key];
-    else link.removeAttribute("href");
-  }
+  byId("job-actions").hidden = !historyView || ["queued", "running"].includes(job.status);
+  byId("open-review").hidden = !job.downloads;
+  byId("open-layout-review").hidden = !job.downloads;
+  epubDownload.hidden = !job.downloads;
+  if (job.downloads) epubDownload.href = job.downloads.epub;
+  else epubDownload.removeAttribute("href");
+  const viewJob = byId("view-job");
+  viewJob.hidden = historyView || ["queued", "running"].includes(job.status);
+  viewJob.href = `/?view=history&job=${encodeURIComponent(job.id)}`;
 }
 
 function renderJobs() {
   const job = jobs.find((item) => item.id === selectedJob)
-    || jobs.find((item) => ["queued", "running"].includes(item.status));
+    || (historyView ? jobs[0] : jobs.find((item) => ["queued", "running"].includes(item.status)));
   selectedJob = job?.id ?? null;
   renderResult(job);
+  if (!historyView) return;
+  const historyKey = JSON.stringify([selectedJob, jobs.map(({ id, filename, status, revised_from }) => (
+    [id, filename, status, revised_from]
+  ))]);
+  if (renderedHistory === historyKey) return;
+  renderedHistory = historyKey;
   byId("empty-history").hidden = jobs.length > 0;
   const focused = document.activeElement?.dataset.jobId;
   const items = jobs.map((entry) => {
@@ -118,14 +120,38 @@ function renderJobs() {
     item.append(button);
     return item;
   });
-  history.replaceChildren(...items);
-  if (focused) history.querySelector(`[data-job-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  historyList.replaceChildren(...items);
+  if (focused) historyList.querySelector(`[data-job-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+function updateScanLanguages(languages) {
+  const key = languages.join(" ");
+  if (scanLanguage.dataset.languages === key) return;
+  const previous = scanLanguage.value;
+  const names = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
+  const options = languages.map((code) => {
+    let label;
+    try { label = names.of(code.replaceAll("_", "-")); } catch { label = null; }
+    return new Option(label || code, code);
+  });
+  scanLanguage.replaceChildren(...options, new Option("Keep scans as images", ""));
+  scanLanguage.value = scanLanguage.dataset.languages !== undefined && (previous === "" || languages.includes(previous))
+    ? previous : languages.includes("eng") ? "eng" : languages[0] || "";
+  scanLanguage.dataset.languages = key;
+  scanLanguage.disabled = !languages.length;
 }
 
 function trackJob(job) {
-  selectedJob = job.id;
+  selectJob(job.id);
   jobs = [job, ...jobs];
   renderJobs();
+}
+
+function selectJob(id) {
+  selectedJob = id;
+  if (!historyView) return;
+  params.set("job", id);
+  window.history.replaceState(null, "", `/?${params}`);
 }
 
 async function refresh() {
@@ -136,12 +162,9 @@ async function refresh() {
     if (number !== activeRefresh) return;
     jobs = response.jobs;
     byId("artwork-settings").hidden = !response.has_layout_model;
-    if (response.ocr_languages) {
-      ocrLanguages = response.ocr_languages;
-      const names = { eng: "English", rus: "Russian", deu: "German" };
-      byId("ocr-options").replaceChildren(...ocrLanguages.map((code) => new Option(names[code] || code, code)));
-      showMessage("ocr-availability", ocrLanguages.length ? "" : "No OCR languages detected. Scanned pages will stay as images.");
-    }
+    updateScanLanguages(response.ocr_languages || []);
+    ready = true;
+    submit.disabled = !selectedFile || uploading;
     renderJobs();
     showMessage("connection-error", "");
     if (jobs.some((job) => ["queued", "running"].includes(job.status))) {
@@ -149,6 +172,8 @@ async function refresh() {
     }
   } catch {
     if (number !== activeRefresh) return;
+    ready = false;
+    submit.disabled = true;
     showMessage("connection-error", "Connection lost. Hermes will reconnect when the local server is running.");
     timer = setTimeout(refresh, 2400);
   }
@@ -174,16 +199,7 @@ dropZone.addEventListener("drop", (event) => {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!selectedFile || uploading) return;
-  const language = byId("ocr-language").value.trim();
-  const missing = language && ocrLanguages.length
-    ? language.split("+").filter((code) => !ocrLanguages.includes(code)) : [];
-  if (missing.length) {
-    showMessage("upload-error", `OCR language data is missing for ${missing.join(", ")}. Choose an available language.`);
-    byId("conversion-options").open = true;
-    byId("ocr-language").focus();
-    return;
-  }
+  if (!selectedFile || uploading || !ready) return;
   const file = selectedFile;
   uploading = true;
   submit.disabled = true;
@@ -195,7 +211,7 @@ form.addEventListener("submit", async (event) => {
       headers: {
         "Content-Type": "application/pdf",
         "X-Filename": encodeURIComponent(file.name),
-        "X-OCR-Language": language,
+        "X-OCR-Language": scanLanguage.value,
         "X-Artwork-Detection": byId("artwork-settings").hidden ? "auto" : byId("artwork-detection").value,
       },
       body: file,
@@ -211,15 +227,15 @@ form.addEventListener("submit", async (event) => {
   } finally {
     uploading = false;
     submit.textContent = "Convert to EPUB";
-    submit.disabled = !selectedFile;
+    submit.disabled = !selectedFile || !ready;
   }
 });
 
-history.addEventListener("click", (event) => {
+historyList.addEventListener("click", (event) => {
   const button = event.target.closest("[data-job-id]");
   if (!button) return;
   showMessage("delete-error", "");
-  selectedJob = button.dataset.jobId;
+  selectJob(button.dataset.jobId);
   renderJobs();
 });
 
@@ -260,4 +276,9 @@ deleteConversion.addEventListener("click", async () => {
   }
 });
 
+byId("workspace").classList.toggle("history-workspace", historyView);
+byId("convert-panel").hidden = historyView;
+byId("history-panel").hidden = !historyView;
+byId("page-title").textContent = historyView ? "Conversion history" : "Convert PDF to EPUB";
+byId(historyView ? "history-link" : "convert-link").setAttribute("aria-current", "page");
 refresh();

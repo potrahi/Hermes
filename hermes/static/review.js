@@ -303,7 +303,7 @@ reviewForm.addEventListener("submit", async (event) => {
     persistDrafts(job);
     if (reviewJob === job) closeReview();
     trackJob(revised);
-    byId("result-heading").scrollIntoView({ block: "nearest" });
+    byId("job-result").scrollIntoView({ block: "nearest" });
     await refresh();
   } catch (error) {
     if (reviewJob === job) showMessage("review-error", error.message);
