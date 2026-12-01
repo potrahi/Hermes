@@ -2,25 +2,24 @@
 
 Convert technical PDFs to reflowable EPUBs for Apple Books. Hermes runs locally in your browser.
 
-## Quick start on Windows
+## Quick start
 
-Install [64-bit Python 3.13](https://www.python.org/downloads/windows/) and choose **Add python.exe to PATH** in the installer. Open PowerShell in the cloned repository.
+Install [Python 3.11 or later](https://www.python.org/downloads/). Use CPython 3.11–3.13 for automatic figure cropping. On Windows, add Python to PATH when installing it. Open a terminal in the cloned repository.
 
-Set up the project once. This creates a Python environment, installs Poppler, and downloads the local model for automatic figure crops. The first run needs an internet connection.
+- **Windows.** Setup downloads a verified Poppler build if the tools are missing. [Poppler for Windows release](https://github.com/oschwartz10612/poppler-windows/releases/tag/v26.09.0-0)
+- **macOS.** Install Poppler with `brew install poppler`. [Homebrew Poppler package](https://formulae.brew.sh/formula/poppler)
+- **Linux.** Install Poppler so `pdfinfo`, `pdftohtml`, and `pdftoppm` are on PATH. On Debian or Ubuntu, use `sudo apt install python3-venv poppler-utils`. [Debian Poppler package](https://packages.debian.org/stable/utils/poppler-utils)
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1
+Run `setup` once. Run `serve` whenever you want to open Hermes. Use `python3` if that is how your terminal names Python.
+
+```text
+python scripts/project.py setup
+python scripts/project.py serve
 ```
 
-Add `-SkipCropModel` to set up basic conversion without automatic figure cropping. If Python is outside PATH, add `-Python "C:\path\to\python.exe"`. The Poppler build is pinned and checked against its published SHA-256. [Poppler for Windows release](https://github.com/oschwartz10612/poppler-windows/releases/tag/v26.09.0-0)
+Setup creates `.venv` and installs the local crop model on supported platforms (Windows x64, Linux x64 with glibc, and Apple Silicon). Downloads require internet access. Basic conversion works on Intel Macs and other platforms with Python and Poppler. Add `--skip-crop-model` to `setup` for a smaller first installation. [PaddlePaddle release files](https://pypi.org/project/paddlepaddle/3.3.0/#files)
 
-Start Hermes whenever you need it.
-
-```powershell
-.\.venv\Scripts\python.exe -m hermes serve
-```
-
-Open [Hermes](http://127.0.0.1:8765/). Keep PowerShell open and press Ctrl+C there to stop the server. The browser interface uses plain HTML, CSS, and JavaScript. Hermes runs without Node.js, npm, or Calibre.
+Open [Hermes](http://127.0.0.1:8765/). Keep the terminal open and press Ctrl+C there to stop the server. Hermes runs without Node.js, npm, or Calibre.
 
 ## Convert and manage books
 
@@ -32,8 +31,8 @@ Jobs are stored in `output/web-jobs/`, and saved book corrections in `output/web
 
 ## Troubleshooting
 
-- If setup or startup fails, read the error in PowerShell. Server details are written to `output/web-jobs/server.log`.
+- If setup or startup fails, read the error in the terminal. Server details are written to `output/web-jobs/server.log`.
 - If port 8765 is already in use, open the existing Hermes window or add `--port 8766` to the launch command and open that port.
 - If a conversion fails, use **Download diagnostic log** in its result. Choose **Retry conversion** for a failed or interrupted job.
 
-Run `.\.venv\Scripts\python.exe -m hermes --help` for CLI commands. See [PLAN.md](PLAN.md) and [BENCHMARKS.md](BENCHMARKS.md) for the development plan and validation history.
+See [PLAN.md](PLAN.md) and [BENCHMARKS.md](BENCHMARKS.md) for the development plan and validation history.
