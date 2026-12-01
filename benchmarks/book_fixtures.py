@@ -73,13 +73,16 @@ def column_book(output):
     pdf.save()
 
 
-def raster(pdf, data, rotation=0):
+def raster(pdf, data, rotation=0, folio=None):
     with Image.open(io.BytesIO(data)) as original:
         image = original.rotate(rotation, expand=True) if rotation else original
         width, height = image.size
         scale = min(PAGE_SIZE[0] / width, PAGE_SIZE[1] / height)
         pdf.drawImage(ImageReader(image), (PAGE_SIZE[0] - width * scale) / 2,
                       (PAGE_SIZE[1] - height * scale) / 2, width * scale, height * scale)
+    if folio:
+        pdf.setFont("Times-Roman", 10)
+        pdf.drawCentredString(PAGE_SIZE[0] / 2, 20, folio)
     pdf.showPage()
 
 
@@ -118,6 +121,7 @@ def generate(output):
     artwork(pdf)
     pdf.showPage()
     raster(pdf, scans[1], 90)
+    raster(pdf, scans[0], folio="117")
     pdf.save()
 
     german = output / "german-native.pdf"

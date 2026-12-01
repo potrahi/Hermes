@@ -18,7 +18,7 @@ from .front_matter import endorsement_lines, identify_front_matter, quiet_openin
 from .inspection import inspect_document, render_pdf_page
 from .layout import CAPTION_PREFIX, caption_key, normalized_heading, roman_number
 from .links import resolve_links
-from .ocr import EPUB_LANGUAGES, SOURCE_IMAGE_STATES, OcrSelection, ocr_language, recover_page
+from .ocr import EPUB_LANGUAGES, SOURCE_IMAGE_STATES, OcrSelection, automatic_selection, recover_page
 from .passages import mark_indented_passages
 from .profiles import BookProfile, apply_headings, load_profile, review_report
 from .prose import (
@@ -115,7 +115,7 @@ def prepare_source(source, poppler_bin, region_file, profile_file, *, ocr="eng")
     front_matter = identify_front_matter(pages, report["layout"]["pages"], fonts,
                                         typical["size_pt"] if typical else 11, metadata.get("title", source.stem),
                                         report["bookmarks"])
-    automatic = (OcrSelection(frozenset(report["pages_without_text"]), ocr_language(ocr))
+    automatic = (automatic_selection(source, report, pages, fonts, ocr)
                  if profile.ocr is None and ocr is not None else None)
     selected_ocr = profile.ocr or automatic
     ocr_pages = selected_ocr.pages if selected_ocr else ()

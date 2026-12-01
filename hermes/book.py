@@ -209,7 +209,8 @@ def build_book(source, *, poppler_bin=None, region_file=None, profile_file=None,
                           or any(region.kind == "equation" for region in prepared.regions.get(1, ())))
     selected_ocr = prepared.profile.ocr or prepared.automatic_ocr
     if selected_ocr and 1 in selected_ocr.pages:
-        include_first_page |= 1 in report["pages_without_text"] and 1 not in prepared.regions
+        include_first_page |= (selected_ocr is prepared.automatic_ocr or 1 in report["pages_without_text"]
+                               ) and 1 not in prepared.regions
         if not include_first_page:
             recover_page(prepared, 1)
     contents_pages, inferred_chapters = printed_contents(prepared)

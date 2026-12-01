@@ -44,14 +44,15 @@ def character_errors(expected, actual):
     return previous[-1]
 
 
-def verify(base, directory):
+def verify(base, directory, timeout):
     metrics = {}
     for name, language in FIXTURES.items():
         job = api(base, "/api/jobs", data=(directory / f"{name}.pdf").read_bytes(),
                   headers={"Content-Type": "application/pdf", "X-Filename": f"{name}.pdf",
                            "X-OCR-Language": language})
         path = f'/api/jobs/{job["id"]}'
-        for _ in range(180):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             job = api(base, path)
             if job["status"] not in ("queued", "running"):
                 break
@@ -76,9 +77,10 @@ def verify(base, directory):
             assert metric["page_1_character_error_rate"] < .05
             assert all(line in page_text(pages, 2) for line in SECOND)
         elif name == "mixed":
-            assert ocr == {3: "recovered", 4: "blank", 5: "no_readable_text", 6: "recovered"}
+            assert ocr == {3: "recovered", 4: "blank", 5: "no_readable_text", 6: "recovered", 7: "recovered"}
             assert all(line in page_text(pages, 1) for line in FIRST)
             assert all(line in page_text(pages, 6) for line in SECOND)
+            assert all(line in page_text(pages, 7) for line in FIRST) and "117" not in page_text(pages, 7)
             assert sum(block.tag.endswith("}figure") for block in pages["2"]) == 1
             assert report["pages"][4]["status"] == "source_image_only"
         elif name == "german-scan":
@@ -97,5 +99,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--url", default="http://127.0.0.1:8765")
+    parser.add_argument("--timeout", type=float, default=180, help="Seconds to wait for each conversion.")
     args = parser.parse_args()
-    print(json.dumps(verify(args.url, args.directory), indent=2))
+    print(json.dumps(verify(args.url, args.directory, args.timeout), indent=2))

@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean
 
+from .figure_discovery import document_geometry
 from .inspection import is_blank_page, render_pdf_page
+from .layout import read_spans
 from .prose import Run
 
 
@@ -20,6 +22,7 @@ WORD_CONFIDENCE = 55
 STRONG_WORD_CONFIDENCE = 75
 SOURCE_IMAGE_STATES = {"recovered", "no_readable_text", "unavailable", "failed"}
 CHAPTER_LABEL = re.compile(r"(?:chapter|part|kapitel|teil)\s+(?:[1-9]\d*|[IVXLCDM]+)", re.I)
+PRINTED_FOLIO = re.compile(r"[1-9]\d{0,3}")
 EPUB_LANGUAGES = {"eng": "en", "deu": "de", "rus": "ru", "ces": "cs", "fra": "fr", "spa": "es",
                   "ita": "it", "por": "pt", "pol": "pl", "ukr": "uk"}
 PORTABLE_TESSERACT = Path(__file__).resolve().parents[1] / "tools" / "tesseract" / "tesseract.exe"
@@ -46,6 +49,26 @@ def ocr_language(language):
     if not isinstance(language, str) or len(language) > 80 or not LANGUAGE.fullmatch(language):
         raise ValueError("Use Tesseract language codes such as eng or eng+deu.")
     return language
+
+
+def automatic_selection(source, report, pages, fonts, language):
+    candidates = []
+    selected = set(report["pages_without_text"])
+    for geometry, page in zip(report["pages"], pages, strict=True):
+        if geometry["text_span_count"] != 1:
+            continue
+        spans = list(read_spans(page, fonts))
+        if (len(spans) == 1 and spans[0].top >= geometry["height_pt"] * .90
+                and PRINTED_FOLIO.fullmatch(spans[0].text.strip())):
+            candidates.append((geometry["page"], geometry))
+    if candidates:
+        try:
+            evidence, _ = document_geometry(source, candidates)
+        except (ImportError, OSError, ValueError, RuntimeError) as error:
+            LOGGER.info("Could not check scan pages with printed folios: %s", error)
+        else:
+            selected.update(number for number, (_, _, raster_page, _) in evidence.items() if raster_page)
+    return OcrSelection(frozenset(selected), ocr_language(language))
 
 
 def tesseract_executable():
@@ -117,6 +140,8 @@ def read_tsv(data, page, geometry, *, automatic=False):
             right = max(word[3] for word in words) * scale_x
             bottom = max(word[4] for word in words) * scale_y
             text = " ".join(word[0] for word in words)
+            if automatic and top >= geometry["height_pt"] * .90 and PRINTED_FOLIO.fullmatch(text):
+                continue
             heading = automatic and CHAPTER_LABEL.fullmatch(text) and top <= geometry["height_pt"] * .3
             blocks.append({
                 "id": f"p{page}-{round(left * 100)}-{round(top * 100)}-ocr-{index}",
@@ -156,7 +181,7 @@ def recover_page(source, page):
     geometry = source.report["pages"][page - 1]
     result = {"page": page, "language": settings.language}
     blocks = []
-    if geometry["text_span_count"]:
+    if geometry["text_span_count"] and not automatic:
         result["status"] = "skipped_native_text"
     elif page in source.regions:
         result["status"] = "skipped_reviewed_regions"
